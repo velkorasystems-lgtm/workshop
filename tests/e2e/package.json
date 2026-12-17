@@ -1,0 +1,1 @@
+{ "name": "workshop-desk-e2e", "private": true, "type": "module", "scripts": { "walkthrough": "node walkthrough.mjs" }, "dependencies": { "puppeteer-core": "^24.0.0" } }

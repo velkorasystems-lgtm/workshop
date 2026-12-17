@@ -1,0 +1,14 @@
+bin/
+obj/
+node_modules/
+src/Velkora.Workshop.Api/wwwroot/
+*.user
+.vs/
+.vscode/
+.env
+deploy/.env
+*.log
+data/
+tests/e2e/shots*/
+tests/e2e/node_modules
+shots-*/

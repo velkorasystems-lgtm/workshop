@@ -1,0 +1,37 @@
+# One server runs PostgreSQL and the app. Cloudflare Tunnel (or nginx) sits in front and terminates HTTPS.
+# Copy .env.example to .env and fill in the passwords before the first start.
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    # Each garage holds up to 20 connections (TenantOptions.DefaultPoolSize). 200 leaves room for 9 garages plus admin.
+    command: ["postgres", "-c", "max_connections=200"]
+    environment:
+      POSTGRES_USER: velkora
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
+      POSTGRES_DB: postgres
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U velkora"]
+      interval: 10s
+      retries: 6
+
+  app:
+    image: velkora/workshop-desk:${APP_VERSION:-latest}
+    build: ..
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      Tenancy__Server: Host=db;Username=velkora;Password=${DB_PASSWORD}
+      ASPNETCORE_ENVIRONMENT: Production
+    volumes:
+      - files:/app/data/files
+    ports:
+      - "127.0.0.1:8080:8080"
+
+volumes:
+  pgdata:
+  files:

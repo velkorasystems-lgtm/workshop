@@ -1,0 +1,14 @@
+import puppeteer from "puppeteer-core";
+const b = await puppeteer.launch({ executablePath: "/usr/bin/google-chrome", headless: true, args: ["--no-sandbox"] });
+const p = await b.newPage(); await p.setViewport({ width: 1440, height: 900 });
+const base = "http://greenauto.localhost:5080";
+await p.goto(base, { waitUntil: "networkidle0" });
+await p.type("#u", "owner"); await p.type("#p", "GreenAuto#2026"); await p.click("button.btn.pri"); await p.waitForSelector(".rail");
+await p.goto(base + "/paint", { waitUntil: "networkidle0" });
+await p.type('input[aria-label="Find a job"]', "CAH"); await new Promise(r => setTimeout(r, 800));
+await p.click(".menu .menu-item"); await new Promise(r => setTimeout(r, 300));
+await p.type('input[aria-label="Colour code"]', "070"); await new Promise(r => setTimeout(r, 800));
+await p.click(".menu .menu-item"); await new Promise(r => setTimeout(r, 300));
+await p.type('input[placeholder="450"]', "450"); await new Promise(r => setTimeout(r, 1200));
+await p.screenshot({ path: "shots/paint.png" });
+await b.close();

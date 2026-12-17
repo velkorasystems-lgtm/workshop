@@ -1,0 +1,34 @@
+// Documents, check-in and the office PC key.
+import puppeteer from "puppeteer-core";
+import { mkdirSync, writeFileSync } from "node:fs";
+const BASE = process.env.BASE ?? "http://greenauto.localhost:5080";
+const shots = process.env.SHOTS ?? "./shots"; mkdirSync(shots, { recursive: true });
+const browser = await puppeteer.launch({ executablePath: process.env.CHROME ?? "/usr/bin/google-chrome", headless: true, args: ["--no-sandbox", "--host-resolver-rules=MAP *.localhost 127.0.0.1"] });
+const page = await browser.newPage(); await page.setViewport({ width: 1440, height: 900 });
+const errors = []; page.on("pageerror", (e) => errors.push(e.message));
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const call = (m, u, b) => page.evaluate(async (m, u, b) => { const r = await fetch(u, { method: m, headers: { "Content-Type": "application/json", "X-Velkora-Request": "1" }, body: b ? JSON.stringify(b) : undefined }); const t = await r.text(); if (!r.ok) throw new Error(u + " " + t); return t ? JSON.parse(t) : null; }, m, u, b);
+await page.goto(BASE, { waitUntil: "networkidle0" });
+if (await page.$("#u")) { await page.type("#u", "owner"); await page.type("#p", "GreenAuto#2026"); await page.click("button.btn.pri"); await page.waitForSelector(".rail"); }
+const job = (await call("GET", "/api/jobs?q=CAB7735")).items[0];
+await page.goto(`${BASE}/jobs/${job.id}`, { waitUntil: "networkidle0" });
+await page.select("select[aria-label='Document type']", "1");
+const [chooser] = await Promise.all([page.waitForFileChooser(), page.evaluate(() => [...document.querySelectorAll("button")].find((b) => b.textContent.includes("Attach files")).click())]);
+await chooser.accept(["/tmp/claim.pdf"]); await wait(1500);
+await page.select("select[aria-label='Document type']", "4");
+const [chooser2] = await Promise.all([page.waitForFileChooser(), page.evaluate(() => [...document.querySelectorAll("button")].find((b) => b.textContent.includes("Attach files")).click())]);
+await chooser2.accept(["/tmp/photo.jpg"]); await wait(2500);
+await page.evaluate(() => window.scrollTo(0, 0));
+const main = await page.$(".page"); await page.evaluate(() => document.querySelector(".page").scrollTo(0, 600)); await wait(300);
+await page.screenshot({ path: `${shots}/m3-job-documents.png` });
+const docs = await call("GET", `/api/jobs/${job.id}/documents`);
+console.log("documents", docs.documents.map((d) => `${d.documentType}: ${d.fileName} ${d.sizeBytes} bytes`).join(" | "), "missing", docs.missingRequired);
+await page.goto(`${BASE}/jobs/${job.id}/inventory`, { waitUntil: "networkidle0" }); await wait(500);
+await page.evaluate(() => [...document.querySelectorAll(".seg button")].find((b) => b.textContent === "1/2").click());
+await page.evaluate(() => { const row = [...document.querySelectorAll("tr")].find((r) => r.textContent.includes("Floor mats")); [...row.querySelectorAll("button")].find((b) => b.textContent === "Missing").click(); });
+await page.evaluate(() => [...document.querySelectorAll("button")].find((b) => b.textContent === "Save check-in").click()); await wait(1000);
+await page.screenshot({ path: `${shots}/m3-check-in.png` });
+const dev = await call("POST", "/api/settings/backup-devices", { name: "Office PC " + Date.now() });
+writeFileSync("/tmp/agent/backup-agent.json", JSON.stringify({ server: BASE, key: dev.key, folder: "/tmp/garage-docs" }));
+console.log(errors.length ? "ERRORS " + errors.join("\n") : "no page errors");
+await browser.close();

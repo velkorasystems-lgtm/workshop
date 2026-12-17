@@ -1,0 +1,32 @@
+# Render Blueprint for a trial of Workshop Desk: one web service, one disk for uploaded files, one Postgres.
+# In Render: New, Blueprint, pick this repository. See docs/DEPLOYMENT.md, "Trial on Render".
+services:
+  - type: web
+    name: workshop-desk
+    runtime: docker
+    region: singapore
+    plan: starter
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    autoDeploy: false
+    disk:
+      name: files
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: ASPNETCORE_ENVIRONMENT
+        value: Production
+      - key: Files__Root
+        value: /var/data/files
+      - key: Tenancy__Server
+        fromDatabase:
+          name: workshop-desk-db
+          property: connectionString
+
+databases:
+  - name: workshop-desk-db
+    region: singapore
+    plan: 0.1c-256mb
+    postgresMajorVersion: "16"
+    databaseName: workshop_desk
+    ipAllowList: []

@@ -1,0 +1,43 @@
+// Work orders, staff, logo and printouts.
+import puppeteer from "puppeteer-core";
+import { mkdirSync, readFileSync } from "node:fs";
+const BASE = process.env.BASE ?? "http://greenauto.localhost:5080";
+const shots = process.env.SHOTS ?? "./shots"; mkdirSync(shots, { recursive: true });
+const browser = await puppeteer.launch({ executablePath: process.env.CHROME ?? "/usr/bin/google-chrome", headless: true, args: ["--no-sandbox", "--host-resolver-rules=MAP *.localhost 127.0.0.1"] });
+const page = await browser.newPage();
+await page.setViewport({ width: 1440, height: 900 });
+const errors = [];
+page.on("pageerror", (e) => errors.push(e.message));
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const call = (m, u, b) => page.evaluate(async (m, u, b) => { const r = await fetch(u, { method: m, headers: { "Content-Type": "application/json", "X-Velkora-Request": "1" }, body: b ? JSON.stringify(b) : undefined }); const t = await r.text(); if (!r.ok) throw new Error(u + " " + t); return t ? JSON.parse(t) : null; }, m, u, b);
+await page.goto(BASE, { waitUntil: "networkidle0" });
+if (await page.$("#u")) { await page.type("#u", "owner"); await page.type("#p", "GreenAuto#2026"); await page.click("button.btn.pri"); await page.waitForSelector(".rail"); }
+const staff = await call("GET", "/api/employees");
+if (staff.length === 0) for (const [name, trade] of [["Ruwan Silva", "Tinker"], ["Kasun Jayasuriya", "Tinker"], ["Nimal Perera", "Painter"], ["Dinesh Kumara", "Mechanic"]])
+  await call("POST", "/api/employees", { name, trade, phone: "", isActive: true });
+await call("PUT", "/api/settings/panel-rates", [["Kei", 2500], ["Hatchback", 2500], ["Sedan", 2800], ["Wagon", 2800], ["Suv", 3000], ["Van", 3200], ["DoubleCab", 3200]].map(([bodyType, ratePerPanel]) => ({ bodyType, ratePerPanel })));
+const logo = readFileSync(process.env.LOGO).toString("base64");
+await call("PUT", "/api/settings/logo", { base64: logo });
+await call("PUT", "/api/settings/profile", { name: "Green Auto Lanka", address: "No. 187/10, Aluthgama-Bogamuwa, Yakkala", phones: "070 572 0700 | 070 592 0700", email: "greenautolanka@gmail.com", registrationNo: "", defaultCustomerPercent: 50 });
+const job = (await call("GET", "/api/jobs?q=CAB7735")).items[0];
+let wo = await call("PUT", `/api/jobs/${job.id}/work-order/sections`, { sections: ["Denting", "Painting", "SpareParts"] });
+const emp = await call("GET", "/api/employees");
+const id = (n) => emp.find((e) => e.name.startsWith(n)).id;
+const dt = wo.sections.find((s) => s.section === "Denting");
+if (dt.status === "NotStarted") await call("PUT", `/api/work-sections/${dt.id}`, { version: dt.version, status: "InProgress", notes: "Bonnet and fender LH, pull with bench", jobAmount: 20000, assignments: [{ employeeId: id("Ruwan"), sharePercent: 60 }, { employeeId: id("Kasun"), sharePercent: 40 }] });
+wo = await call("GET", `/api/jobs/${job.id}/work-order`);
+const pt = wo.sections.find((s) => s.section === "Painting");
+if (pt.assignments.length === 0) await call("PUT", `/api/work-sections/${pt.id}`, { version: pt.version, status: "NotStarted", notes: "", jobAmount: null, assignments: [{ employeeId: id("Nimal"), sharePercent: 100 }] });
+await page.goto(`${BASE}/jobs/${job.id}/work-order`, { waitUntil: "networkidle0" }); await wait(500);
+await page.screenshot({ path: `${shots}/m2-work-order.png` });
+await page.goto(`${BASE}/settings`, { waitUntil: "networkidle0" }); await wait(500);
+await page.screenshot({ path: `${shots}/m2-settings.png`, fullPage: true });
+const est = job && (await call("GET", `/api/jobs/${job.id}`)).estimates[0].id;
+await page.goto(`${BASE}/print/assessor/${est}`, { waitUntil: "networkidle0" }); await wait(600);
+await page.screenshot({ path: `${shots}/m2-print-assessor.png`, fullPage: true });
+await page.goto(`${BASE}/print/work-order/${job.id}`, { waitUntil: "networkidle0" }); await wait(800);
+await page.screenshot({ path: `${shots}/m2-print-work-order.png`, fullPage: true });
+await page.goto(`${BASE}/jobs/${job.id}`, { waitUntil: "networkidle0" }); await wait(400);
+await page.screenshot({ path: `${shots}/m2-job.png` });
+console.log(errors.length ? "ERRORS " + errors.join("\n") : "no page errors");
+await browser.close();

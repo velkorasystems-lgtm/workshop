@@ -1,0 +1,11 @@
+import puppeteer from "puppeteer-core";
+const b = await puppeteer.launch({ executablePath: "/usr/bin/google-chrome", headless: true, args: ["--no-sandbox"] });
+const p = await b.newPage(); await p.setViewport({ width: 1440, height: 900 });
+const base = "http://greenauto.localhost:5080";
+await p.goto(base, { waitUntil: "networkidle0" });
+await p.type("#u", "owner"); await p.type("#p", "GreenAuto#2026"); await p.click("button.btn.pri"); await p.waitForSelector(".rail");
+await p.goto(base + process.argv[2], { waitUntil: "networkidle0" }); await new Promise(r => setTimeout(r, 600));
+const h = await p.evaluate(() => document.querySelector(".page").scrollHeight);
+await p.setViewport({ width: 1440, height: Math.min(h + 80, 3000) }); await new Promise(r => setTimeout(r, 400));
+await p.screenshot({ path: `shots/${process.argv[3]}.png` });
+await b.close();

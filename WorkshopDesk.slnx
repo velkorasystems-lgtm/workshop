@@ -1,0 +1,12 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Velkora.Workshop.Api/Velkora.Workshop.Api.csproj" />
+    <Project Path="src/Velkora.Workshop.Core/Velkora.Workshop.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Velkora.Workshop.Tests/Velkora.Workshop.Tests.csproj" />
+  </Folder>
+  <Folder Name="/tools/">
+    <Project Path="tools/BackupAgent/BackupAgent.csproj" />
+  </Folder>
+</Solution>
