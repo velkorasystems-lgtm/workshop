@@ -8,7 +8,7 @@ src/Velkora.Workshop.Api/wwwroot/
 .env
 deploy/.env
 *.log
-data/
+/src/Velkora.Workshop.Api/data/
 tests/e2e/shots*/
 tests/e2e/node_modules
 shots-*/
