@@ -58,7 +58,7 @@ public sealed record SaveItemResult(long Id, bool Applied);
 
 public sealed record ItemChangeRow(long Id, long ItemId, string Item, string Name, StockCategory Category, string Unit, decimal ReorderLevel, decimal? SellingPrice,
     bool IsActive, string Reason, string RequestedBy, DateTimeOffset RequestedAt, string WasName, StockCategory WasCategory, string WasUnit, decimal WasReorderLevel,
-    decimal? WasSellingPrice, bool WasActive);
+    decimal? WasSellingPrice, bool WasActive, decimal? NewCost = null, decimal WasCost = 0);
 
 public sealed record StockRow(long Id, uint Version, string Name, StockCategory Category, string Unit, decimal Qty, decimal ReorderLevel,
     decimal AvgCost, decimal Value, string Status, bool IsActive, decimal? SellingPrice = null, bool ChangeWaiting = false);
@@ -134,7 +134,7 @@ public sealed class StoresService(WorkshopDb db, IClock clock)
         if (name == item.Name && r.Category == item.Category && unit == item.Unit && reorder == item.ReorderLevel && selling == item.SellingPrice && r.IsActive == item.IsActive)
             throw new BusinessRuleException("name", "Nothing is changed.");
         await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(7500101, {(int)item.Id})", ct);
-        foreach (var old in await db.StockItemChanges.Where(c => c.ItemId == item.Id && c.State == ChangeState.Pending).ToListAsync(ct))
+        foreach (var old in await db.StockItemChanges.Where(c => c.ItemId == item.Id && c.State == ChangeState.Pending && c.NewCost == null).ToListAsync(ct))
         {
             old.State = ChangeState.Replaced;
             old.DecidedAt = clock.Now;
@@ -161,7 +161,8 @@ public sealed class StoresService(WorkshopDb db, IClock clock)
             .Join(db.StockItems, c => c.ItemId, i => i.Id, (c, i) => new { c, i }).ToListAsync(ct);
         var users = await db.Users.AsNoTracking().ToDictionaryAsync(u => u.Id, u => u.DisplayName, ct);
         return rows.Select(x => new ItemChangeRow(x.c.Id, x.i.Id, x.i.Name, x.c.Name, x.c.Category, x.c.Unit, x.c.ReorderLevel, x.c.SellingPrice, x.c.IsActive, x.c.Reason,
-            users.GetValueOrDefault(x.c.RequestedBy, ""), x.c.RequestedAt, x.i.Name, x.i.Category, x.i.Unit, x.i.ReorderLevel, x.i.SellingPrice, x.i.IsActive)).ToList();
+            users.GetValueOrDefault(x.c.RequestedBy, ""), x.c.RequestedAt, x.i.Name, x.i.Category, x.i.Unit, x.i.ReorderLevel, x.i.SellingPrice, x.i.IsActive,
+            x.c.NewCost, x.i.AvgCost)).ToList();
     }
 
     /// <summary>The owner approves a change (the item changes now) or turns it down.</summary>
@@ -169,9 +170,23 @@ public sealed class StoresService(WorkshopDb db, IClock clock)
     {
         Permissions.Require(actor, Permission.StoreEditsApprove);
         await using var tx = await db.Database.BeginTransactionAsync(ct);
-        var c = await db.StockItemChanges.FromSqlInterpolated($"SELECT * FROM stock_item_changes WHERE id = {changeId} FOR UPDATE").FirstOrDefaultAsync(ct)
+        var c = await db.StockItemChanges.FromSqlInterpolated($"SELECT *, xmin FROM stock_item_changes WHERE id = {changeId} FOR UPDATE").FirstOrDefaultAsync(ct)
                 ?? throw new NotFoundException("Change not found.");
         if (c.State != ChangeState.Pending) throw new BusinessRuleException("state", "This change is already decided.");
+        if (c.NewCost is { } cost)
+        {
+            // A rate that is already the item's rate (set again since) is closed without revaluing anything.
+            var current = await db.StockItems.AsNoTracking().Where(i => i.Id == c.ItemId).Select(i => i.AvgCost).FirstAsync(ct);
+            if (approve && cost != current) await ApplyRateAsync(actor, c.ItemId, cost, c.Reason, c.RequestedBy, ct);
+            c.State = approve ? ChangeState.Approved : ChangeState.Rejected;
+            c.DecidedAt = clock.Now;
+            c.DecidedBy = actor.UserId;
+            c.DecisionNote = Text.Optional(note, "note", "Note", 200);
+            if (!approve) Audit.Add(db, clock, actor, "reject_rate_change", "stock_item", c.ItemId, after: new { c.NewCost, c.DecisionNote });
+            await db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
+            return;
+        }
         var item = await db.StockItems.FirstAsync(i => i.Id == c.ItemId, ct);
         var before = new { item.Name, item.Category, item.Unit, item.ReorderLevel, item.SellingPrice, item.IsActive };
         if (approve)
@@ -230,7 +245,7 @@ public sealed class StoresService(WorkshopDb db, IClock clock)
         Audit.Add(db, clock, actor, id is null ? "create" : "update", "stock_item", item.Id, before, new { item.Name, item.Category, item.Unit, item.ReorderLevel, item.SellingPrice, item.IsActive, r.OpeningQty });
         // The owner's own change settles anything still waiting for the item.
         if (id is not null)
-            foreach (var old in await db.StockItemChanges.Where(c => c.ItemId == item.Id && c.State == ChangeState.Pending).ToListAsync(ct))
+            foreach (var old in await db.StockItemChanges.Where(c => c.ItemId == item.Id && c.State == ChangeState.Pending && c.NewCost == null).ToListAsync(ct))
             {
                 old.State = ChangeState.Replaced;
                 old.DecidedAt = clock.Now;
@@ -432,20 +447,62 @@ public sealed class StoresService(WorkshopDb db, IClock clock)
     /// Changes the cost of each unit of an item, for example when the shops' price has moved. The stock on hand is revalued
     /// and the difference goes to stock count and rate changes, so the books still match the shelves.
     /// </summary>
-    public async Task RateChangeAsync(Actor actor, long itemId, decimal newCost, string? reason, CancellationToken ct = default)
+    /// <remarks>
+    /// The new rate moves profit, so from anyone but the owner (or someone he gave the approve right) it waits for approval
+    /// and the stock is revalued when it is approved. Returns whether the rate changed now.
+    /// </remarks>
+    public async Task<bool> RateChangeAsync(Actor actor, long itemId, decimal newCost, string? reason, CancellationToken ct = default)
     {
-        Permissions.Require(actor, Permission.StoresEdit);
+        Permissions.RequireAny(actor, Permission.StoresEdit, Permission.StoreEditsApprove);
         var why = Text.Required(reason, "reason", "Reason", 200);
         if (newCost < 0 || newCost > 100_000_000m) throw new BusinessRuleException("unitCost", "Enter a cost of zero or more.");
         newCost = Math.Round(newCost, 4, MidpointRounding.AwayFromZero);
         await using var tx = await db.Database.BeginTransactionAsync(ct);
+        if (!Permissions.Has(actor, Permission.StoreEditsApprove))
+        {
+            var current = await db.StockItems.AsNoTracking().FirstOrDefaultAsync(i => i.Id == itemId, ct) ?? throw new NotFoundException("Item not found.");
+            if (newCost == current.AvgCost) throw new BusinessRuleException("unitCost", "That is already the rate.");
+            await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(7500101, {(int)current.Id})", ct);
+            foreach (var old in await db.StockItemChanges.Where(c => c.ItemId == current.Id && c.State == ChangeState.Pending && c.NewCost != null).ToListAsync(ct))
+            {
+                old.State = ChangeState.Replaced;
+                old.DecidedAt = clock.Now;
+            }
+            db.StockItemChanges.Add(new StockItemChange
+            {
+                ItemId = current.Id, Name = current.Name, Category = current.Category, Unit = current.Unit, ReorderLevel = current.ReorderLevel,
+                SellingPrice = current.SellingPrice, IsActive = current.IsActive, NewCost = newCost, Reason = why, RequestedAt = clock.Now, RequestedBy = actor.UserId,
+            });
+            Audit.Add(db, clock, actor, "request_rate_change", "stock_item", current.Id, new { current.AvgCost }, new { AvgCost = newCost, why });
+            await db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
+            return false;
+        }
+        // A store keeper's rate still waiting is settled by this one, so approving it later can't put the older rate back.
+        // Done before the item is locked, the same order as approving a change, so the two can't wait on each other.
+        await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(7500101, {(int)itemId})", ct);
+        foreach (var old in await db.StockItemChanges.Where(c => c.ItemId == itemId && c.State == ChangeState.Pending && c.NewCost != null).ToListAsync(ct))
+        {
+            old.State = ChangeState.Replaced;
+            old.DecidedAt = clock.Now;
+            old.DecidedBy = actor.UserId;
+        }
+        await db.SaveChangesAsync(ct);
+        await ApplyRateAsync(actor, itemId, newCost, why, actor.UserId, ct);
+        await tx.CommitAsync(ct);
+        return true;
+    }
+
+    /// <summary>Revalues the stock on hand at the new rate. Runs inside the caller's transaction.</summary>
+    private async Task ApplyRateAsync(Actor actor, long itemId, decimal newCost, string why, long requestedBy, CancellationToken ct)
+    {
         var item = (await Stock.LockAsync(db, [itemId], ct)).Values.SingleOrDefault() ?? throw new NotFoundException("Item not found.");
         if (newCost == item.AvgCost) throw new BusinessRuleException("unitCost", "That is already the rate.");
         var before = item.AvgCost;
         var delta = Money.Round(item.QtyOnHand * newCost) - Money.Round(item.QtyOnHand * before);
         item.AvgCost = newCost;
         var m = new StockMovement { ItemId = item.Id, Type = MovementType.RateChange, Quantity = 0, UnitCost = newCost, Value = delta,
-            Reference = "Rate change", Note = why.Length > 300 ? why[..300] : why, At = clock.Now, By = actor.UserId };
+            Reference = "Rate change", Note = why.Length > 300 ? why[..300] : why, At = clock.Now, By = requestedBy };
         db.StockMovements.Add(m);
         await db.SaveChangesAsync(ct);
         if (delta != 0)
@@ -454,7 +511,6 @@ public sealed class StoresService(WorkshopDb db, IClock clock)
                 delta > 0 ? Ledger.Cr(Ledger.StockAdjustments, delta) : Ledger.Cr(Ledger.Stock, -delta));
         Audit.Add(db, clock, actor, "rate_change", "stock_item", item.Id, new { AvgCost = before }, new { AvgCost = newCost, item.QtyOnHand, delta, why });
         await db.SaveChangesAsync(ct);
-        await tx.CommitAsync(ct);
     }
 
     /// <summary>

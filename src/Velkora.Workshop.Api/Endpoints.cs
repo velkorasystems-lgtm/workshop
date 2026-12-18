@@ -14,7 +14,10 @@ public static class Endpoints
         app.MapGet("/api/garage", async (MasterService m) => { var p = await m.ProfileAsync(); return new { p.Name, p.SignInTagline, p.SignInServices }; });
         app.MapGet("/api/garage/logo", async (int? slot, WorkOrderService w, HttpContext ctx) =>
         {
-            var logo = await w.LogoAsync(ctx.RequestAborted, slot is 2 or 3 or 4 or 5 ? slot.Value : WorkOrderService.LogoSlot);
+            // The two logos are public for the sign in page; the letterheads and the dealer's logo only for someone signed in.
+            var want = slot is 2 or 3 or 4 or 5 ? slot.Value : WorkOrderService.LogoSlot;
+            if (want is not (WorkOrderService.LogoSlot or WorkOrderService.MenuLogo) && !ctx.SignedIn()) return Results.NotFound();
+            var logo = await w.LogoAsync(ctx.RequestAborted, want);
             if (logo is null) return Results.NotFound();
             ctx.Response.Headers.CacheControl = "no-cache";
             return Results.File(logo.Bytes, logo.ContentType, lastModified: logo.UpdatedAt);
@@ -28,7 +31,8 @@ public static class Endpoints
             ctx.Response.Cookies.Append(Http.SessionCookie, r.Token!, new CookieOptions
             {
                 HttpOnly = true,
-                Secure = ctx.Request.IsHttps,
+                // Behind the HTTPS proxy in production the cookie is always marked secure, whatever scheme reached the app.
+                Secure = ctx.Request.IsHttps || !ctx.RequestServices.GetRequiredService<IWebHostEnvironment>().IsDevelopment(),
                 SameSite = SameSiteMode.Lax,
                 Path = "/",
                 // Without "keep me signed in" the cookie ends when the browser closes. The server session ends on its own rules either way.
@@ -47,7 +51,7 @@ public static class Endpoints
 
         var api = app.MapGroup("/api").AddEndpointFilter(async (fc, next) =>
         {
-            if (fc.HttpContext.Items.ContainsKey("velkora.actor")) return await next(fc);
+            if (fc.HttpContext.SignedIn()) return await next(fc);
             return Results.Json(Errors.Body("signed_out", null, "Please sign in."), statusCode: 401);
         });
 
@@ -292,7 +296,7 @@ public static class Endpoints
         api.MapPost("/stores/adjust", async (AdjustInput body, HttpContext ctx, StoresService st) =>
             { await st.AdjustAsync(ctx.Actor(), body, ctx.RequestAborted); return Results.Ok(new { ok = true }); });
         api.MapPost("/stock-items/{id:long}/rate", async (long id, RateBody body, HttpContext ctx, StoresService st) =>
-            { await st.RateChangeAsync(ctx.Actor(), id, body.UnitCost, body.Reason, ctx.RequestAborted); return Results.Ok(new { ok = true }); });
+            { var applied = await st.RateChangeAsync(ctx.Actor(), id, body.UnitCost, body.Reason, ctx.RequestAborted); return Results.Ok(new { ok = true, applied }); });
         api.MapPost("/stores/opening-stock", async (OpeningBody body, HttpContext ctx, StoresService st) =>
             { await st.OpeningStockAsync(ctx.Actor(), body.Lines ?? [], ctx.RequestAborted); return Results.Ok(new { ok = true }); });
         api.MapPost("/material-requests", async (RequestInput body, HttpContext ctx, StoresService st) =>
@@ -544,9 +548,10 @@ public static class Endpoints
             fc.HttpContext.Items["velkora.device"] = device;
             return await next(fc);
         });
-        agent.MapGet("/pending", (int? limit, BackupService b, HttpContext ctx) => b.PendingAsync(limit ?? 50, ctx.RequestAborted));
+        agent.MapGet("/pending", (int? limit, BackupService b, HttpContext ctx) =>
+            b.PendingAsync((Velkora.Workshop.Core.Domain.BackupDevice)ctx.Items["velkora.device"]!, limit ?? 50, ctx.RequestAborted));
         agent.MapGet("/files/{id:long}", async (long id, BackupService b, HttpContext ctx) =>
-            Results.File(await b.OpenAsync(id, ctx.RequestAborted), "application/octet-stream"));
+            Results.File(await b.OpenAsync((Velkora.Workshop.Core.Domain.BackupDevice)ctx.Items["velkora.device"]!, id, ctx.RequestAborted), "application/octet-stream"));
         agent.MapPost("/confirm", async (ConfirmBody body, BackupService b, HttpContext ctx) =>
         {
             await b.ConfirmAsync((Velkora.Workshop.Core.Domain.BackupDevice)ctx.Items["velkora.device"]!, body.Id, body.Sha256, ctx.RequestAborted);
@@ -555,12 +560,12 @@ public static class Endpoints
 
         // Users and settings
         api.MapGet("/users", async (HttpContext ctx, MasterService m) =>
-            (await m.UsersAsync(ctx.Actor(), ctx.RequestAborted)).Select(u => new UserDto(u.Id, u.Username, u.DisplayName, u.Role, u.IsActive, u.EmployeeId, u.Added, u.Removed, u.Effective)));
+            (await m.UsersAsync(ctx.Actor(), ctx.RequestAborted)).Select(u => new UserDto(u.Id, u.Username, u.DisplayName, u.Role, u.IsActive, u.EmployeeId, u.Added, u.Removed, u.Effective, u.IsSupport)));
         api.MapGet("/users/roles", (HttpContext ctx, MasterService m) => m.RoleDefaults(ctx.Actor()));
         api.MapPut("/users/{id:long}/access", async (long id, UserAccessInput body, HttpContext ctx, MasterService m) =>
         {
             var u = await m.SetAccessAsync(ctx.Actor(), id, body, ctx.RequestAborted);
-            return new UserDto(u.Id, u.Username, u.DisplayName, u.Role, u.IsActive, u.EmployeeId, u.Added, u.Removed, u.Effective);
+            return new UserDto(u.Id, u.Username, u.DisplayName, u.Role, u.IsActive, u.EmployeeId, u.Added, u.Removed, u.Effective, u.IsSupport);
         });
         api.MapPost("/users/{id:long}/password", async (long id, PasswordBody body, HttpContext ctx, MasterService m) =>
         {

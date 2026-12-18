@@ -31,7 +31,7 @@ import { CustomerPage, CustomersPage } from "./pages/Customers";
 import { FinancePage } from "./pages/Finance";
 import { FinanceJobPage } from "./pages/FinanceJob";
 import { InvoicePage, InvoicesPage } from "./pages/Invoices";
-import { CashFlowPage, ExpensesPage, OutstandingPage } from "./pages/MoneyReports";
+import { CashFlowPage, ExpensesPage, OutstandingPage, PettyCashPage } from "./pages/MoneyReports";
 
 const queries = new QueryClient({
   defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: true, staleTime: 15_000 } },
@@ -78,6 +78,7 @@ createRoot(document.getElementById("root")!).render(
             <Route path="invoices" element={<InvoicesPage />} />
             <Route path="invoices/:id" element={<InvoicePage />} />
             <Route path="expenses" element={<ExpensesPage />} />
+            <Route path="petty-cash" element={<PettyCashPage />} />
             <Route path="outstanding" element={<OutstandingPage />} />
             <Route path="accounts" element={<CashFlowPage />} />
             <Route path="finance" element={<FinancePage />} />

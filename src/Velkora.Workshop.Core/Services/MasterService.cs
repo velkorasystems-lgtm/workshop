@@ -14,7 +14,7 @@ public sealed record VehicleLookup(long VehicleId, string Province, string Plate
 public sealed record CreateUserRequest(string? Username, string? DisplayName, Role Role, string? Password, long? EmployeeId = null);
 
 public sealed record UserItem(long Id, string Username, string DisplayName, Role Role, bool IsActive, DateTimeOffset CreatedAt, long? EmployeeId,
-    IReadOnlyList<string> Added, IReadOnlyList<string> Removed, IReadOnlyList<string> Effective);
+    IReadOnlyList<string> Added, IReadOnlyList<string> Removed, IReadOnlyList<string> Effective, bool IsSupport = false);
 
 /// <summary>A login's position and the rights the owner gave or took away for him.</summary>
 public sealed record UserAccessInput(Role Role, IReadOnlyList<string>? Added, IReadOnlyList<string>? Removed, string? DisplayName = null);
@@ -131,7 +131,7 @@ public sealed class MasterService(WorkshopDb db, IClock clock)
     {
         var a = Permissions.ActorFor(u);
         return new UserItem(u.Id, u.Username, u.DisplayName, u.Role, u.IsActive, u.CreatedAt, u.EmployeeId,
-            u.PermissionsAdded.Order().ToList(), u.PermissionsRemoved.Order().ToList(), Permissions.For(a));
+            u.PermissionsAdded.Order().ToList(), u.PermissionsRemoved.Order().ToList(), Permissions.For(a), u.IsSupport);
     }
 
     /// <summary>What each position can do before any change for one person, so the screen can show the ticks.</summary>
@@ -217,11 +217,50 @@ public sealed class MasterService(WorkshopDb db, IClock clock)
         foreach (var x in await db.Sessions.Where(x => x.UserId == userId && x.RevokedAt == null).ToListAsync(ct)) x.RevokedAt = clock.Now;
     }
 
-    /// <summary>Ten letters and digits, without ones that look alike (0 O 1 l I).</summary>
-    private static string MakePassword()
+    public const string SupportUsername = "velkora.support";
+
+    /// <summary>
+    /// Makes the supplier's support login, or gives it a new password and switches it back on. Run only from the server
+    /// (support-login), never from the app. Signs it out everywhere and returns the new password, shown once.
+    /// </summary>
+    /// <remarks>
+    /// When the owner switched the login off or deleted it, that is his decision: it is refused unless reactivate is
+    /// given, which should only be done with his agreement. The reason is printed so the operator sees it.
+    /// </remarks>
+    public async Task<string> SupportLoginAsync(bool reactivate = false, CancellationToken ct = default)
+    {
+        var u = await db.Users.FirstOrDefaultAsync(x => x.IsSupport && x.DeletedAt == null, ct);
+        if (!reactivate)
+        {
+            if (u is { IsActive: false })
+                throw new BusinessRuleException("support", "The garage owner switched the support login off. Ask him first; then run it again with --reactivate.");
+            if (u is null && await db.Users.AnyAsync(x => x.IsSupport && x.DeletedAt != null, ct))
+                throw new BusinessRuleException("support", "The garage owner deleted the support login. Ask him first; then run it again with --reactivate.");
+        }
+        var pass = MakePassword(16);
+        if (u is null)
+        {
+            if (await db.Users.AnyAsync(x => x.Username == SupportUsername, ct))
+                throw new BusinessRuleException("username", $"The username {SupportUsername} is taken by another login.");
+            u = new User { Username = SupportUsername, DisplayName = "Velkora support", Role = Role.Admin, IsSupport = true, CreatedAt = clock.Now };
+            db.Users.Add(u);
+        }
+        else await RevokeSessionsAsync(u.Id, ct);
+        u.PasswordHash = AuthService.HashPassword(pass);
+        u.IsActive = true;
+        u.FailedSignIns = 0;
+        u.LockedUntil = null;
+        await db.SaveChangesAsync(ct);
+        Audit.Add(db, clock, null, reactivate ? "support_login_reactivated" : "support_login_reset", "user", u.Id);
+        await db.SaveChangesAsync(ct);
+        return pass;
+    }
+
+    /// <summary>Letters and digits, without ones that look alike (0 O 1 l I).</summary>
+    private static string MakePassword(int length = 10)
     {
         const string chars = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-        return new string(Enumerable.Range(0, 10).Select(_ => chars[System.Security.Cryptography.RandomNumberGenerator.GetInt32(chars.Length)]).ToArray());
+        return new string(Enumerable.Range(0, length).Select(_ => chars[System.Security.Cryptography.RandomNumberGenerator.GetInt32(chars.Length)]).ToArray());
     }
 
     /// <summary>
@@ -254,7 +293,8 @@ public sealed class MasterService(WorkshopDb db, IClock clock)
     public async Task<IReadOnlyList<PersonItem>> PeopleAsync(Actor actor, CancellationToken ct = default)
     {
         Permissions.Require(actor, Permission.JobsView);
-        return await db.Users.AsNoTracking().Where(u => u.IsActive).OrderBy(u => u.DisplayName)
+        // The supplier's support login is nobody's service advisor or technician, so it is never offered in pickers.
+        return await db.Users.AsNoTracking().Where(u => u.IsActive && !u.IsSupport).OrderBy(u => u.DisplayName)
             .Select(u => new PersonItem(u.Id, u.DisplayName, u.Role)).ToListAsync(ct);
     }
 

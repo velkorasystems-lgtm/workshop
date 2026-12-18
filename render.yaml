@@ -18,6 +18,9 @@ services:
         value: Production
       - key: Files__Root
         value: /var/data/files
+      # Render's own proxy is the only way in, so its forwarded client address is believed whatever its internal address.
+      - key: Proxy__TrustedNetworks
+        value: "0.0.0.0/0,::/0"
       - key: Tenancy__Server
         fromDatabase:
           name: workshop-desk-db

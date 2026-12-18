@@ -2,7 +2,7 @@ import { useContext, useEffect, useRef, useState, type FormEvent, type ReactNode
 import { Link, Navigate, NavLink, Outlet, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  Activity, Bell, ChartColumn, ClipboardList, FileText, Fingerprint, HandCoins, LayoutGrid, KeyRound, LogOut, MessageSquare, Package,
+  Activity, Bell, ChartColumn, ClipboardList, Coins, FileText, Fingerprint, HandCoins, LayoutGrid, KeyRound, LogOut, MessageSquare, Package,
   Palette, Plus, ReceiptText, Scale, Search, Settings, ShoppingCart, SquareKanban, Users, Wallet, Wrench, Zap,
 
 } from "lucide-react";
@@ -103,6 +103,7 @@ function Rail({ me }: { me: Me }) {
     ["Money", [
       { to: "/invoices", label: "Invoices", icon: <ReceiptText size={19} />, show: can(me, "InvoicesCreate") || can(me, "ReceiptsRecord") || can(me, "MoneyView") },
       { to: "/expenses", label: "Expenses", icon: <HandCoins size={19} />, show: can(me, "MoneyView") },
+      { to: "/petty-cash", label: "Petty cash", icon: <Coins size={19} />, show: can(me, "PettyCash") || can(me, "ExpensesRecord") },
       { to: "/outstanding", label: "Outstanding", icon: <Scale size={19} />, show: can(me, "MoneyView") },
       { to: "/accounts", label: "Accounts", icon: <Wallet size={19} />, show: can(me, "MoneyView") },
       { to: "/finance", label: "Finance", icon: <ChartColumn size={19} />, show: can(me, "ProfitView") },
@@ -276,7 +277,7 @@ function OwnPassword({ onClose }: { onClose: () => void }) {
         <Field label="Current password" error={err?.field === "current" ? err.message : null}><input className="inp nocaps" type="password" autoComplete="current-password" autoFocus value={f.current} onChange={(e) => setF({ ...f, current: e.target.value })} /></Field>
         <Field label="New password" error={err?.field === "password" ? err.message : null}><input className="inp nocaps" type="password" autoComplete="new-password" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} /></Field>
         <Field label="New password again" error={err?.field === "again" ? err.message : null}><input className="inp nocaps" type="password" autoComplete="new-password" value={f.again} onChange={(e) => setF({ ...f, again: e.target.value })} /></Field>
-        <div className="muted sm">At least 8 characters.</div>
+        <div className="muted sm">At least 10 characters. Three or four unrelated words are easy to remember and hard to guess.</div>
         {err && !["current", "password", "again"].includes(err.field ?? "") ? <div className="note r">{err.message}</div> : null}
         <div className="row"><span style={{ flex: 1 }} /><button type="button" className="btn" onClick={onClose}>Cancel</button><button className="btn pri" disabled={busy || !f.current || !f.password}>Change password</button></div>
       </form>

@@ -295,9 +295,9 @@ function PaintSheetModal({ wo, onClose }: { wo: WorkOrder; onClose: () => void }
                 <td className="muted">{l.work ? PANEL_WORK[l.work].name : "Paint"}</td>
                 <td className={`r ${changed ? "changed" : ""}`}>{editable ? (
                   <span className="stepper" aria-label={`Panels for ${l.description}`}>
-                    <button type="button" aria-label="Half a panel less" disabled={n <= 0} onClick={() => step(l.lineId, -0.5)}>-</button>
+                    <button type="button" aria-label="A quarter panel less" disabled={n <= 0} onClick={() => step(l.lineId, -0.25)}>-</button>
                     <b>{fmtPanels(n)}</b>
-                    <button type="button" aria-label="Half a panel more" disabled={n >= 10} onClick={() => step(l.lineId, 0.5)}>+</button>
+                    <button type="button" aria-label="A quarter panel more" disabled={n >= 10} onClick={() => step(l.lineId, 0.25)}>+</button>
                   </span>) : <b>{fmtPanels(n)}</b>}</td>
               </tr>
             );

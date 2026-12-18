@@ -43,6 +43,11 @@ public enum Permission
     CostSheetRows,
     /// <summary>Change a stores item straight away, and approve the changes others ask for.</summary>
     StoreEditsApprove,
+    /// <summary>
+    /// Look after petty cash: spend from it, top it up from cash in hand or a bank account, put back what is over the float,
+    /// and count it at the end of the day. Nothing else: no other expenses, worker pay or shop bills.
+    /// </summary>
+    PettyCash,
 }
 
 /// <summary>Who can do what. Checked by the API on every request, never only in the browser.</summary>
@@ -58,13 +63,14 @@ public static class Permissions
             Permission.CostSheetEnter, Permission.CostSheetLock],
         // Inspects the car, decides what is to be done and follows the job through the workshop. No money.
         [Role.ServiceAdvisor] = [Permission.JobsView, Permission.JobsCreate, Permission.JobsEdit, Permission.EstimatesEdit, Permission.LiveBoardView],
+        // The front desk also keeps the petty cash.
         [Role.FrontDesk] = [Permission.JobsView, Permission.JobsCreate, Permission.JobsEdit,
-            Permission.EstimatesEdit, Permission.RevisionsEdit, Permission.InsurersManage, Permission.ReceiptsRecord],
+            Permission.EstimatesEdit, Permission.RevisionsEdit, Permission.InsurersManage, Permission.ReceiptsRecord, Permission.PettyCash],
         [Role.Purchasing] = [Permission.JobsView, Permission.PurchasingEdit, Permission.SuppliersManage],
         [Role.StoreKeeper] = [Permission.JobsView, Permission.StoresEdit, Permission.PaintEdit, Permission.CostSheetEnter, Permission.CostSheetLock, Permission.CostSheetRows],
         // The accountant types the costing sheet from the workshop manager's paper; someone else checks and locks it.
         [Role.Accounts] = [Permission.JobsView, Permission.CostSheetEnter, Permission.SuppliersManage, Permission.SupplierPay, Permission.InvoicesCreate,
-            Permission.ReceiptsRecord, Permission.ExpensesRecord, Permission.MoneyView],
+            Permission.ReceiptsRecord, Permission.ExpensesRecord, Permission.MoneyView, Permission.PettyCash],
         [Role.Technician] = [Permission.JobsView],
     };
 

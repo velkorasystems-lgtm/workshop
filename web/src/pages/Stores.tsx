@@ -258,8 +258,11 @@ function RateChange({ item, onClose }: { item: StockRow; onClose: () => void }) 
   const n = Number(cost);
   const delta = cost !== "" ? Math.round(item.qty * n * 100) / 100 - Math.round(item.qty * item.avgCost * 100) / 100 : 0;
   const m = useMutation({
-    mutationFn: () => api.post(`/api/stock-items/${item.id}/rate`, { unitCost: n, reason }),
-    onSuccess: () => { refreshStores(qc); qc.invalidateQueries({ queryKey: ["stock-items"] }); qc.invalidateQueries({ queryKey: ["costing"] }); toast("g", `Rate of ${item.name} changed.`); onClose(); },
+    mutationFn: () => api.post<{ applied: boolean }>(`/api/stock-items/${item.id}/rate`, { unitCost: n, reason }),
+    onSuccess: (r) => {
+      refreshStores(qc); qc.invalidateQueries({ queryKey: ["stock-items"] }); qc.invalidateQueries({ queryKey: ["costing"] }); qc.invalidateQueries({ queryKey: ["stock-item-changes"] });
+      toast("g", r.applied ? `Rate of ${item.name} changed.` : `New rate for ${item.name} sent to the owner for approval.`); onClose();
+    },
     onError: (e) => toast("r", (e as Error).message),
   });
   return (
@@ -384,12 +387,12 @@ function ItemChanges() {
   const list = useQuery({ queryKey: ["stock-item-changes"], queryFn: () => api.get<ItemChangeRow[]>("/api/stock-item-changes") });
   const act = useMutation({
     mutationFn: ({ id, ok }: { id: number; ok: boolean }) => api.post(`/api/stock-item-changes/${id}/${ok ? "approve" : "reject"}`, { note: "" }),
-    onSuccess: (_, v) => { refreshStores(qc); qc.invalidateQueries({ queryKey: ["stock-item-changes"] }); toast("g", v.ok ? "Change approved. The item is updated." : "Change turned down."); },
+    onSuccess: (_, v) => { refreshStores(qc); qc.invalidateQueries({ queryKey: ["stock-item-changes"] }); qc.invalidateQueries({ queryKey: ["costing"] }); toast("g", v.ok ? "Change approved. The item is updated." : "Change turned down."); },
     onError: (e) => toast("r", (e as Error).message),
   });
   const rows = list.data ?? [];
   if (!rows.length) return null;
-  const diff = (r: ItemChangeRow) => [
+  const diff = (r: ItemChangeRow) => r.newCost != null ? `rate to ${fmt2(r.newCost)} (was ${fmt2(r.wasCost ?? 0)}). The stock on hand is revalued when you approve` : [
     r.name !== r.wasName ? `name to ${r.name}` : "",
     r.category !== r.wasCategory ? `category to ${r.category}` : "",
     r.unit !== r.wasUnit ? `unit to ${r.unit}` : "",

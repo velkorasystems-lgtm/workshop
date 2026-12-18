@@ -187,7 +187,8 @@ export function CostingPage({ jobId }: { jobId?: number } = {}) {
             <thead><tr><th>Item</th><th className="r">Qty</th><th className="r">Rate</th><th className="r">Amount</th></tr></thead>
             <tbody>
               {part("Paint section", c.paint, "Paint")}
-              <LabourBlock l={c.labour.find((x) => x.section === "Painting")} people={c.painters} who="Painter"
+              <LabourBlock l={c.labour.find((x) => x.section === "Painting")} people={c.painters} who="Painter" painting={c.painting ?? null}
+                jobId={c.jobId} sharesEditable={edit && !locked} manyBills={(c.bills?.length ?? 0) > 1}
                 pick={edit && c.painters.length === 0 ? { value: painterId, staff: (staff.data ?? []).filter((e) => e.isActive), set: (v) => { touch(); setPainterId(v); } } : undefined} />
               <tr className="sheet-total"><td colSpan={3}>Total for materials</td><td className="r">{fmt2(live.paint)}</td></tr>
             </tbody>
@@ -296,13 +297,17 @@ function SheetRow({ l, prev, e, edit: canEdit, shops, set }: { l: SheetLine; pre
 }
 
 /** When the work order names no painter, the accountant picks the one the workshop manager told him. */
-function LabourBlock({ l, people, who, pick }: { l?: LabourView; people: string[]; who: string;
-  pick?: { value: string; staff: Employee[]; set: (v: string) => void } }) {
+function LabourBlock({ l, people, who, pick, painting, jobId, sharesEditable, manyBills }: { l?: LabourView; people: string[]; who: string;
+  pick?: { value: string; staff: Employee[]; set: (v: string) => void };
+  painting: CostSheetView["painting"]; jobId: number; sharesEditable: boolean; manyBills: boolean }) {
   if (!l) return null;
+  const byPanels = !!painting?.byPanels && painting.lines.length > 0;
   return (
     <>
       <tr className="sheet-part"><td colSpan={4}>Painting labour</td></tr>
-      <tr><td colSpan={3}>{l.note}<div className="muted sm">Panels are counted on the work order's painting sheet.</div></td><td className="r"><b>{fmt2(l.amount)}</b></td></tr>
+      {byPanels ? <PaintShares p={painting!} jobId={jobId} editable={sharesEditable} manyBills={manyBills} />
+        : <tr><td colSpan={3}>{l.note}</td><td className="r"><b>{fmt2(l.amount)}</b></td></tr>}
+      {byPanels ? <tr><td colSpan={3}><b>Painting labour</b> <span className="muted sm">{l.note}</span></td><td className="r"><b>{fmt2(l.amount)}</b></td></tr> : null}
       {l.byBill && l.byBill.length > 1 ? l.byBill.map((b) => <tr key={b.bill} className="sheet-sub"><td colSpan={3}><BillTag name={b.bill} /> <span className="muted sm">{b.note}</span></td><td className="r">{fmt2(b.amount)}</td></tr>) : null}
       <tr><td colSpan={4}><span className="muted">{who} name </span>{pick ? (
         <select className="cell-in" style={{ width: 220, marginLeft: 6 }} value={pick.value} aria-label="Painter" onChange={(e) => pick.set(e.target.value)}>
@@ -351,6 +356,53 @@ function LabourEdit({ l, rows, edit, set, people, bills, staff }: { l: LabourVie
       {l.byBill && l.byBill.length > 1 && !edit ? l.byBill.map((b) => <tr key={b.bill}><td colSpan={3}><BillTag name={b.bill} /></td><td className="r">{fmt2(b.amount)}</td></tr>) : null}
       {l.section === "Denting" ? <tr><td colSpan={4}><span className="muted">Denter on the work order </span><b>{people.join(", ") || "Nobody yet"}</b></td></tr>
         : people.length ? <tr><td colSpan={4} className="muted sm">On this section: {people.join(", ")}</td></tr> : null}
+    </>
+  );
+}
+
+const SHARES: [number, string][] = [[0.25, "\u00bc"], [0.5, "\u00bd"], [0.75, "\u00be"], [1, "Full"]];
+const shareText = (n: number) => SHARES.find(([v]) => v === n)?.[1] ?? `${n.toLocaleString("en-LK", { maximumFractionDigits: 2 })} panels`;
+
+/**
+ * Each painted line, with the share of a panel the painter is paid as the workshop manager noted it. A click saves it at
+ * once; the amount is the share times the rate per panel. A full paint line can count more than one panel.
+ */
+function PaintShares({ p, jobId, editable, manyBills }: { p: NonNullable<CostSheetView["painting"]>; jobId: number; editable: boolean; manyBills: boolean }) {
+  const qc = useQueryClient();
+  const save = useMutation({
+    mutationFn: (next: { lineId: number; panels: number }) => api.put(`/api/jobs/${jobId}/paint-panels`, {
+      jobVersion: p.jobVersion, rate: p.rateSet ? p.rate : null,
+      counts: p.lines.map((l) => ({ lineId: l.lineId, panels: l.lineId === next.lineId ? next.panels : l.panels })),
+    }),
+    onSuccess: (_, v) => {
+      for (const k of ["costing", "work-order", "worker-pay", "job"]) qc.invalidateQueries({ queryKey: [k] });
+      const l = p.lines.find((x) => x.lineId === v.lineId);
+      toast("g", `${l?.description ?? "Line"}: ${shareText(v.panels)}, ${fmt2(Math.round(v.panels * p.rate * 100) / 100)}.`);
+    },
+    onError: (e) => { toast("r", (e as Error).message); qc.invalidateQueries({ queryKey: ["costing"] }); },
+  });
+  return (
+    <>
+      <tr className="sheet-sub"><td colSpan={4} className="muted sm">
+        {editable ? "Pick the share of each panel from the workshop manager's note. " : ""}Rate {fmt2(p.rate)} a panel{p.rateSet ? " on this job" : ""}.</td></tr>
+      {p.lines.map((l) => {
+        const more = l.panels > 1;
+        return (
+          <tr key={l.lineId} className="sheet-sub">
+            <td colSpan={2}>{l.lineNo}. {l.description}{manyBills ? <> <BillTag name={l.billName} /></> : null}</td>
+            <td className="r" style={{ whiteSpace: "nowrap" }}>
+              {editable ? <span className="seg" role="group" aria-label={`Share of a panel for ${l.description}`}>
+                {SHARES.map(([v, t]) => <button type="button" key={v} className={l.panels === v ? "on" : ""} disabled={save.isPending}
+                  aria-pressed={l.panels === v} onClick={() => l.panels !== v && save.mutate({ lineId: l.lineId, panels: v })}>{t}</button>)}
+                <button type="button" className={more ? "on" : ""} disabled={save.isPending || l.panels >= 10} title="More than one panel (a full paint)"
+                  onClick={() => save.mutate({ lineId: l.lineId, panels: Math.max(1, l.panels) + 1 })}>{more ? shareText(l.panels) : "+1"}</button>
+                {more ? <button type="button" disabled={save.isPending} title="One panel less" onClick={() => save.mutate({ lineId: l.lineId, panels: l.panels - 1 })}>-1</button> : null}
+              </span> : <span className="muted">{shareText(l.panels)}</span>}
+            </td>
+            <td className="r">{fmt2(Math.round(l.panels * p.rate * 100) / 100)}</td>
+          </tr>
+        );
+      })}
     </>
   );
 }

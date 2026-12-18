@@ -20,6 +20,8 @@ public static class Http
     public const string CsrfHeader = "X-Velkora-Request";
     private const string ActorKey = "velkora.actor";
 
+    public static bool SignedIn(this HttpContext ctx) => ctx.Items.ContainsKey(ActorKey);
+
     public static Actor Actor(this HttpContext ctx) =>
         ctx.Items[ActorKey] as Actor ?? throw new UnauthorizedAccessException();
 
@@ -92,6 +94,8 @@ public static class Middleware
         h["X-Frame-Options"] = "DENY";
         h["Content-Security-Policy"] = "default-src 'self'; img-src 'self' data: blob:; frame-src blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
         h["Permissions-Policy"] = "geolocation=(), microphone=()";
+        // Once a browser has reached the garage over HTTPS it never tries plain HTTP again for a year.
+        if (ctx.Request.IsHttps) h["Strict-Transport-Security"] = "max-age=31536000";
         await next();
     });
 }

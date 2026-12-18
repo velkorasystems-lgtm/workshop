@@ -66,10 +66,11 @@ public sealed class BackupService(WorkshopDb db, IFileStore files, IClock clock)
         return d;
     }
 
-    public async Task<IReadOnlyList<PendingFile>> PendingAsync(int limit, CancellationToken ct = default)
+    /// <summary>The files this PC has not copied yet. A new PC gets every file still on the server.</summary>
+    public async Task<IReadOnlyList<PendingFile>> PendingAsync(BackupDevice device, int limit, CancellationToken ct = default)
     {
         var rows = await db.JobDocuments.AsNoTracking()
-            .Where(d => d.PcCopiedAt == null && d.DeletedAt == null && d.RemovedFromServerAt == null)
+            .Where(d => d.DeletedAt == null && d.RemovedFromServerAt == null && !db.BackupCopies.Any(c => c.DeviceId == device.Id && c.DocumentId == d.Id))
             .OrderBy(d => d.Id).Take(Math.Clamp(limit, 1, 200))
             .Join(db.Jobs, d => d.JobId, j => j.Id, (d, j) => new { d, j.JobNo, j.VehicleId })
             .Join(db.Vehicles, x => x.VehicleId, v => v.Id, (x, v) => new { x.d, x.JobNo, v.PlateNo, v.Model })
@@ -89,11 +90,19 @@ public sealed class BackupService(WorkshopDb db, IFileStore files, IClock clock)
         return s.Length > 150 ? s[..150] : s;
     }
 
-    public async Task<Stream> OpenAsync(long id, CancellationToken ct = default)
+    /// <summary>
+    /// A file this PC still has to copy. A key can't be used to read files the PC already has or that were deleted, and
+    /// every download is in the activity log.
+    /// </summary>
+    public async Task<Stream> OpenAsync(BackupDevice device, long id, CancellationToken ct = default)
     {
-        var d = await db.JobDocuments.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id && x.DeletedAt == null && x.RemovedFromServerAt == null, ct)
+        var d = await db.JobDocuments.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id && x.DeletedAt == null && x.RemovedFromServerAt == null
+                    && !db.BackupCopies.Any(c => c.DeviceId == device.Id && c.DocumentId == x.Id), ct)
                 ?? throw new NotFoundException("Document not found.");
-        return await files.OpenAsync(d.StorageKey, ct) ?? throw new NotFoundException("File missing from storage.");
+        var stream = await files.OpenAsync(d.StorageKey, ct) ?? throw new NotFoundException("File missing from storage.");
+        Audit.Add(db, clock, null, "backup_download", "document", d.Id, after: new { Device = device.Name }, jobId: d.JobId);
+        await db.SaveChangesAsync(ct);
+        return stream;
     }
 
     /// <summary>The PC says it has the file. Accepted only if its hash matches the one taken at upload.</summary>
@@ -107,8 +116,14 @@ public sealed class BackupService(WorkshopDb db, IFileStore files, IClock clock)
             d.PcCopiedAt = clock.Now;
             d.PcCopiedByDevice = device.Id;
         }
+        if (!await db.BackupCopies.AnyAsync(c => c.DeviceId == device.Id && c.DocumentId == d.Id, ct))
+            db.BackupCopies.Add(new BackupCopy { DeviceId = device.Id, DocumentId = d.Id, CopiedAt = clock.Now });
         var dev = await db.BackupDevices.FirstAsync(x => x.Id == device.Id, ct);
         dev.LastCopyAt = clock.Now;
-        await db.SaveChangesAsync(ct);
+        try { await db.SaveChangesAsync(ct); }
+        catch (DbUpdateException ex) when (ex.InnerException is Npgsql.PostgresException { SqlState: "23505" })
+        {
+            // The same PC confirmed the same file twice at once; the first confirm already counts.
+        }
     }
 }

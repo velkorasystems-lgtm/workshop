@@ -2,9 +2,9 @@
 
 | Issue | Impact | Priority |
 |---|---|---|
-| One PostgreSQL login for all garage databases | Weaker isolation if a bug picks the wrong database | High, before go-live |
-| No backups yet | Data loss on server failure | High, before go-live |
-| Owner two-step sign in not built | Owner account depends on one password | High, Phase 1 |
+| One PostgreSQL login on the Render trial; the own server uses an owning login and a limited one (1.7.2) | On Render a bug could change tables or switch off history guards | Low, accepted for the trial; ends with the move to the own server |
+| Nightly backups (1.7.2) are kept on the server disk only, no off-site copy yet | Lost with the server; the office PC still has the uploaded files | High, choose off-site storage before go-live; copy the newest backup off the server weekly until then |
+| Owner and admin two-step sign in not built | Owner and support accounts depend on one password each | High before go-live; the client chose not now for the trial (14 Dec 2026) |
 | Parts the assessor marked to buy count as pending until his prices are entered | The job's approved total is lower until then | By design |
 | Unapproved spend on work before approval not calculated | The flag and pending lines show, the rupee figure does not | Comes with purchasing and costing |
 | Files kept on the server disk | Lost with the server unless the office PC has copied them | High, move to Cloudflare R2 before go-live |
@@ -27,8 +27,6 @@
 | Letter wording is our rewrite of the garage's own letters | The garage may want its exact wording | Low, adjust after the garage reads them |
 | Insurer addresses filled in automatically come from the garage's letters | An insurer that moves needs its address changed in Settings | Low |
 | A job charge or free service can't be added after the customer bill is made; only "job cost only" can | A late charge has to be collected outside the bill | Medium, same fix as customer's own work after the bill |
-| Customer details are edited without a version check | Two people editing one customer at once: the last save wins. Changes are in the audit log | Low |
-| Stock rate change is allowed for anyone with stores rights | A store keeper can change cost rates, which moves profit. Every change is audited with a reason | Medium, confirm with the owner whether only the owner should do it |
 | Paint Corner's logo and letterhead files are not in yet | Their printouts use the plain header until they are uploaded in Settings | Before Paint Corner goes live |
 | Profit by job lists jobs billed or paid for labour in the period | A job with costs this month and its invoice next month shows next month | Low, by design on the accrual basis |
 | Webcam capture has no crop or rotate | A scanned sheet keeps the edges the camera sees | Low, add crop if the garage asks |
@@ -45,18 +43,40 @@
 | The dealer's logo is not printed on the parts quotation, only his name in large type | The quotation looks less like the dealer's book | Low, add a logo upload when the garage sends a clean logo file |
 | Repair and labour lines marked TR stay on their estimate and the owner can still invoice past them with a reason | Only spare parts get the hard invoice block | Low, by the garage's choice in 1.3.0 |
 | "Work before approval" is cleared only when the main estimate has no pending lines; DR parts moved in the same save are counted as pending for that one check | The flag stays on until the next locked revision | Low |
-| The server still accepts a price on a spare part in an assessor revision; only the screen hides the box | A price could be sent by a script or an old browser tab | Low, the quotation step is the only screen path |
 | The costing sheet keeps its own step line under the job's step line | Two step lines on the Costing tab | Low, cosmetic |
 | Per panel type painting rates are kept in the database but unused since 1.5.0 | None; pay uses the rate per panel | Low, remove the table in a later release |
-| A part's price box is hidden at the assessor's visit only in the screen; the server still accepts a price | A price could be sent by hand through the API | Medium |
 | Profit per bill shares materials and expenses by panels painted | A bill with mostly denting carries less of the shared cost than it used | Low, by the garage's choice. Revisit if they want another key |
 | Profit per bill uses the approved amount, not what was invoiced and collected | Deductions and discounts show only in the job total | Low |
 | Lines added to the estimate after the work order was printed are not listed on a change slip | The workshop sees them on the screen and on a reprint | Medium |
 | Salvage is not linked to the estimate line from the screen | The part is described in words; the server accepts the line for later use | Low |
-| claude-security scan not run on 1.7.0 (an independent code review was done and its findings fixed) | Findings of a full scan, if any, are unknown | High, before go-live |
+| claude-security scan not run on 1.7.2 (an independent code review of the 1.7.2 changes was done) | Findings of a full scan, if any, are unknown | High, before go-live |
 | File tiles load the full photo, not a small copy | Slow on a weak connection when a job has many large photos | Medium, make small copies on upload |
 | A login the owner gives a new password is not made to change it at the next sign in | The person keeps the owner's password until he changes it himself | Medium, add a forced change if the owner wants it |
 | Outside charges on the costing sheet are not billed on a personal job | They are charged as a job expense instead | Low, by design |
 | Materials replace the estimate's miscellaneous only on jobs with no claim at all | A job with both a claim and the customer's own work bills its customer part from the estimate | Low, confirm with the garage |
 | The outstanding report lists invoices; approved work not yet invoiced is on the Invoices page | A job waiting for its claim form shows only once invoiced | Medium, add a "not invoiced yet" part if the owner asks |
 | Older repaints keep their RPT numbers | Only repaints opened from 1.7.0 are numbered after the first job | Low |
+| The gitleaks secret scan runs only on GitHub, not before a push | A committed secret is found after the push | Low, the Check workflow runs on every push |
+| The gitleaks step needs a free GITLEAKS_LICENSE secret if the repository moves to a GitHub organization | The secret scan step fails there until the secret is added | Low, the repository is personal today |
+| Each file a backup PC downloads adds a line to the activity log | A new PC copying thousands of files fills the log for that day | Low, filter the log by action |
+| A wrong password for a real username does a few database writes; an unknown username does none | A small timing difference; the PBKDF2 check and the 10 a minute limit hide most of it | Low |
+| Some tests set the app's database settings as process wide environment variables | Two test classes starting the app at the same moment could pick the other's settings | Low, tests only |
+| The support login is an admin and can make ordinary logins, which stay after it is switched off | The owner has to switch those off too | Low, the activity log shows who made each login |
+| Each garage may hold 20 database connections; Postgres allows 200 on the own server | Nine busy garages would use nearly all of them | Low today (two garages); measure before adding the seventh garage |
+| Uploads up to 15 MB are read into memory and not scanned for malware | Many large uploads at once use memory | Low, files are only sent back as downloads |
+| Endpoints.cs holds every API route in one file (about 48 KB) | Harder to find a route as the product grows | Low, split by area when it is next reworked |
+| Database upgrades run when the app starts | A failed upgrade stops the app from starting | Low, back up first (BACKUP_RECOVERY.md) and roll back to the previous image and that backup |
+
+## To confirm with Green Auto (from the 1.7.1 audit)
+
+These are how the system works today, written down so the owner can agree or ask for a change. None is a bug.
+
+| How it works | Audit item |
+|---|---|
+| Profit by job uses the approved and costed figures of jobs billed in the period, not cash received; the cash flow page shows what came in | BUS-03 |
+| When a section's technician amounts don't add up to the section amount, costing shares it by percentage | BUS-04 |
+| Work added to an estimate after it was printed shows on the next print, with no separate change slip for the customer to sign | BUS-06 |
+| A deleted job is hidden and can't be restored from the screen | BUS-07 |
+| Outstanding lists invoices only; approved work not invoiced yet is on the Invoices page | BUS-08 |
+| A job with a claim and the customer's own work bills the customer part from the estimate, not from materials used | BUS-09 |
+| A purchase order line is always quantity 1 | BUS-10 |

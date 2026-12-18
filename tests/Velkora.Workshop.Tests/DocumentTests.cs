@@ -115,6 +115,16 @@ public class DocumentTests(GaragesFixture f) : IClassFixture<GaragesFixture>
         Assert.Equal(HttpStatusCode.BadRequest, (await pc.PostAsJsonAsync("/api/backup-agent/confirm", new { id = item.Id, sha256 = new string('0', 64) })).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await pc.PostAsJsonAsync("/api/backup-agent/confirm", new { id = item.Id, sha256 = item.Sha256 })).StatusCode);
         Assert.Empty((await pc.GetFromJsonAsync<List<Pending>>("/api/backup-agent/pending"))!);
+        // That PC can't read the file again with its key; a replacement PC gets every file from the start.
+        Assert.Equal(HttpStatusCode.NotFound, (await pc.GetAsync($"/api/backup-agent/files/{item.Id}")).StatusCode);
+        var second = await (await web.PostAsJsonAsync("/api/settings/backup-devices", new { name = "New office PC" })).Content.ReadFromJsonAsync<DeviceKey>();
+        var pc2 = app.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri($"http://{f.B.Hosts[0]}"), HandleCookies = false });
+        pc2.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", second!.Key);
+        Assert.Equal(item.Id, Assert.Single((await pc2.GetFromJsonAsync<List<Pending>>("/api/backup-agent/pending"))!).Id);
+        Assert.Equal(item.Sha256, Convert.ToHexStringLower(SHA256.HashData(await pc2.GetByteArrayAsync($"/api/backup-agent/files/{item.Id}"))));
+        // A switched off PC's key stops working.
+        Assert.Equal(HttpStatusCode.OK, (await web.PostAsync($"/api/settings/backup-devices/{second.Id}/revoke", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await pc2.GetAsync("/api/backup-agent/pending")).StatusCode);
 
         // A key from garage B means nothing at garage A.
         var other = app.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri($"http://{f.A.Hosts[0]}"), HandleCookies = false });

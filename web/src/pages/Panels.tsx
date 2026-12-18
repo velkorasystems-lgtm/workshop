@@ -34,6 +34,19 @@ export const PAINT_PANELS: string[] = [
   "rdoor_l", "rdoor_r", "cpillar_l", "cpillar_r", "roof", "quarter_l", "quarter_r", "boot", "spoiler", "rbumper",
 ];
 
+/**
+ * The panel a typed paint line is for, when it is written the way the panel list writes it ("BONNET", "FENDER LH,
+ * TOUCH UP", "FULL PAINT"), so a typed line still marks the car diagram. Anything else is a paint line of its own.
+ */
+export function paintPanelFor(text: string): { panel: string; work: "Paint" | "TouchUp" } | null {
+  const t = text.trim().toUpperCase().replace(/\s+/g, " ");
+  if (t === "FULL PAINT") return { panel: "full", work: "Paint" };
+  const touch = /,? ?TOUCH ?UP$/.test(t);
+  const name = touch ? t.replace(/,? ?TOUCH ?UP$/, "").trim() : t;
+  const panel = PAINT_PANELS.find((p) => panelName(p).toUpperCase() === name);
+  return panel ? { panel, work: touch ? "TouchUp" : "Paint" } : null;
+}
+
 /** The car laid out from above with its sides, front and rear. Sideways puts the front on the left, for wide pages. */
 export function CarDiagram({ body, marks, onPick, height = "100%", sideways }: { body: BodyType; marks: Record<string, PanelWork>; onPick?: (id: string) => void; height?: string | number; sideways?: boolean }) {
   const [bodies, setBodies] = useState<Bodies | null>(null);

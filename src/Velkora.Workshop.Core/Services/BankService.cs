@@ -20,7 +20,7 @@ public sealed class BankService(WorkshopDb db, IClock clock)
 {
     public async Task<BanksView> GetAsync(Actor actor, CancellationToken ct = default)
     {
-        Permissions.RequireAny(actor, Permission.ExpensesRecord, Permission.ReceiptsRecord, Permission.SupplierPay, Permission.MoneyView, Permission.SettingsManage);
+        Permissions.RequireAny(actor, Permission.ExpensesRecord, Permission.ReceiptsRecord, Permission.SupplierPay, Permission.MoneyView, Permission.SettingsManage, Permission.PettyCash);
         var balances = await db.JournalLines.AsNoTracking().Where(l => l.AccountCode == Ledger.Bank)
             .GroupBy(l => l.BankAccountId).Select(g => new { g.Key, Bal = g.Sum(l => l.Debit - l.Credit) }).ToListAsync(ct);
         var seeBalance = Permissions.Has(actor, Permission.MoneyView);

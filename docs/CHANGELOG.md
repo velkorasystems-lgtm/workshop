@@ -1,5 +1,75 @@
 # Changelog
 
+## 1.7.4, the front desk keeps the petty cash
+
+- New right, Petty cash: spend from petty cash, top it up from cash in hand or a bank account, put back what is over the
+  float, and count it at the end of the day. Nothing else with money: no expense from cash or the bank, no worker pay or
+  advances, no commission, no banking, no money reports. Front desk logins have it; accounts too. The owner can give it
+  to or take it from any login in Settings
+- Petty cash page in the menu: today's petty cash with every top up and every expense, who made it and when, the top up,
+  a short form to spend from petty cash (a garage expense or one for a job), and the count. Any earlier day can be opened
+- A top up can be any amount, with or without a float set; it starts at what brings petty cash back to the float
+
+## 1.7.3
+
+- Estimate: paint lines are typed like every other section (type, Enter, amount, Enter), with the earlier lines offered
+  after two letters. Typing a panel's own name ("BONNET", "FENDER LH, TOUCH UP", "FULL PAINT") still marks that panel
+  on the car diagram; anything else is saved as a paint line of its own. The panel list stays next to the box as a
+  shortcut, and a paint line's description can be changed later like any other line
+- Costing sheet: every painted line is listed under Painting labour. From the workshop manager's note the accountant
+  picks the share of the panel the painter is paid: a quarter, a half, three quarters or the full panel (a full paint
+  line can count more than one). A click saves it at once, and the amount is the share times the rate per panel. A
+  touch up starts at a half, every other line at the full panel. The work order's painting sheet now counts in quarters too
+
+## 1.7.2, fixes from the 1.7.1 audit
+
+Support
+- Velkora support login for maintenance and checks, made from the server with `support-login --slug <garage>`. The
+  password is printed once; running it again gives a new one and signs the old one out. The garage sees the login in
+  Settings marked Velkora support and the owner can switch it off. Everything it does is in the activity log
+
+Sign in and the web
+- One message for every failed sign in, so the page doesn't tell a stranger which usernames exist or are resting. A
+  resting login's password is not checked. Wrong tries are counted in the database, so tries at the same moment all count
+- New passwords need 10 characters and can't be a common one, only digits or a simple run. Existing passwords still work
+- Forwarded headers are believed only from the proxy on the same machine or private network, or `Proxy:TrustedNetworks`
+  (Render: `0.0.0.0/0,::/0`, in render.yaml). A forwarded host no longer picks the garage
+- The sign in cookie is always Secure outside development; HSTS once the garage is reached over HTTPS
+- The sign in page can fetch only the two garage logos; letterheads and the dealer's logo need a signed in user
+
+Money and stores
+- A store keeper's new cost rate waits for the owner (or someone with the approve right) in Item changes to approve,
+  and the stock is revalued when it is approved. The owner's own rate changes apply at once
+- Two people editing one customer at once: the later save from an old copy is refused with "Someone else changed this
+  customer" instead of silently overwriting
+
+Backups and the database
+- Each office PC keeps its own list of copied files, so a replacement PC copies everything; a PC's key can only
+  download files it has not copied yet, and every download is logged
+- Nightly backup of every garage database and the uploaded files with checksums (`deploy/backup.sh`, the new `backup`
+  service in docker-compose.yml, 14 days kept) and a restore drill (`deploy/restore-check.sh`, BACKUP_RECOVERY.md)
+- Two database logins on the own server: the owning login upgrades the databases, every request runs as a limited
+  login that owns no table (`Tenancy:AdminServer` and `Tenancy:Server`). Render keeps one login for the trial
+- Microsoft.Extensions.Identity.Core, EF Core Design and Mvc.Testing 10.0.15 to 10.0.16 for two security advisories
+- GitHub Check on every push: builds, all tests on PostgreSQL, migrations match the model, vulnerable packages, secrets
+
+Fixed after an independent review of these changes
+- A rate change and a details change for the same item can both wait for approval (they had shared one slot)
+- The owner's own rate change settles a store keeper's waiting rate, so approving the old request later can't put the
+  older rate back; a waiting rate that is already the item's rate is closed without revaluing
+- support-login refuses when the owner switched the support login off or deleted it, unless --reactivate is given
+- The support login is not offered in the people pickers (service advisor and the like)
+- The dark menu logo shows on the sign in page again
+- Starting with a limited database login that doesn't exist yet stops with a plain message saying how to make it
+- The limited login can only read the control database and the list of upgrades
+- A failed step in the nightly backup fails the whole night (it used to carry on and keep a broken backup); the
+  restore check fails when a garage's dump is missing and works on a server where the app's login doesn't exist
+- Wrong passwords at the same moment can't leave a shorter rest than the number of tries calls for
+
+Database changes: AuditHardening (users.is_support, stock_item_changes.new_cost, backup_copies filled from the PCs'
+earlier copies, a row version on customers) and PendingChangeKinds (one waiting rate and one waiting details change per
+item, a row version on item changes).
+
 ## 1.7.1, Green Auto trial feedback
 
 - Stores: every item needs a selling price. Items made earlier without one show "Not set" in red with a note above the

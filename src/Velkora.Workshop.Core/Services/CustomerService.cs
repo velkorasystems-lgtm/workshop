@@ -14,9 +14,9 @@ public sealed record CustomerJob(long Id, string JobNo, JobType JobType, JobStat
 public sealed record CustomerBill(long Id, string Number, InvoiceKind Kind, DateOnly Date, string JobNo, decimal Total, decimal Balance);
 
 public sealed record CustomerDetail(long Id, string Name, string Phone, string Address, DateTimeOffset CreatedAt, IReadOnlyList<CustomerVehicle> Vehicles,
-    IReadOnlyList<CustomerJob> Jobs, IReadOnlyList<CustomerBill> Bills, decimal Billed, decimal Owes);
+    IReadOnlyList<CustomerJob> Jobs, IReadOnlyList<CustomerBill> Bills, decimal Billed, decimal Owes, uint Version = 0);
 
-public sealed record CustomerInput(string? Name, string? Phone, string? Address);
+public sealed record CustomerInput(string? Name, string? Phone, string? Address, uint? Version = null);
 
 /// <summary>The garage's customers: one record per person, with every vehicle he has brought in and every job.</summary>
 public sealed class CustomerService(WorkshopDb db, IClock clock)
@@ -66,19 +66,22 @@ public sealed class CustomerService(WorkshopDb db, IClock clock)
                 .ToListAsync(ct)
             : [];
         return new CustomerDetail(c.Id, c.Name, c.Phone, c.Address, c.CreatedAt, vehicles.OrderByDescending(v => v.LastVisit).ToList(), jobs, bills,
-            bills.Sum(b => b.Total), bills.Sum(b => b.Balance));
+            bills.Sum(b => b.Total), bills.Sum(b => b.Balance), c.Version);
     }
 
     public async Task<Customer> UpdateAsync(Actor actor, long id, CustomerInput r, CancellationToken ct = default)
     {
         Permissions.Require(actor, Permission.JobsEdit);
         var c = await db.Customers.FirstOrDefaultAsync(x => x.Id == id, ct) ?? throw new NotFoundException("Customer not found.");
+        // The version the screen was showing: a save made from an older copy is refused, not silently written over.
+        if (r.Version is { } v) db.Entry(c).Property(x => x.Version).OriginalValue = v;
         var before = new { c.Name, c.Phone, c.Address };
         c.Name = Text.Required(r.Name, "name", "Customer name", 120);
         c.Phone = Text.Required(r.Phone, "phone", "Phone", 40);
         c.Address = Text.Optional(r.Address, "address", "Address", 300);
         Audit.Add(db, clock, actor, "update", "customer", c.Id, before, new { c.Name, c.Phone, c.Address });
-        await db.SaveChangesAsync(ct);
+        try { await db.SaveChangesAsync(ct); }
+        catch (DbUpdateConcurrencyException) { throw new ConflictException("Someone else changed this customer just now. Reload to see their change, then edit again."); }
         return c;
     }
 }

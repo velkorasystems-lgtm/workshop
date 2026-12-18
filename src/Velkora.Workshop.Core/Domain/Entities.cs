@@ -79,6 +79,11 @@ public sealed class User
     /// jobs, payments and log entries he made.
     /// </summary>
     public DateTimeOffset? DeletedAt { get; set; }
+    /// <summary>
+    /// The software supplier's own login for maintenance and checks, made from the server with support-login. The garage
+    /// sees it marked in Settings and the owner can switch it off; what it does is in the activity log like any login.
+    /// </summary>
+    public bool IsSupport { get; set; }
 }
 
 public sealed class Session
@@ -126,6 +131,8 @@ public sealed class Customer
     [Caps]
     public string Address { get; set; } = "";
     public DateTimeOffset CreatedAt { get; set; }
+    /// <summary>Row version, so two people editing one customer at once can't overwrite each other.</summary>
+    public uint Version { get; set; }
 }
 
 public sealed class Vehicle
@@ -516,6 +523,17 @@ public sealed class BackupDevice
     public DateTimeOffset? RevokedAt { get; set; }
 }
 
+/// <summary>
+/// One file one office PC has copied and confirmed. Each PC keeps its own list, so a replacement PC copies everything
+/// again from the start while the old one's copies still count for the file being safe off the server.
+/// </summary>
+public sealed class BackupCopy
+{
+    public long DeviceId { get; set; }
+    public long DocumentId { get; set; }
+    public DateTimeOffset CopiedAt { get; set; }
+}
+
 public sealed class Supplier
 {
     public long Id { get; set; }
@@ -823,7 +841,14 @@ public sealed class StockItemChange
     public decimal ReorderLevel { get; set; }
     public decimal? SellingPrice { get; set; }
     public bool IsActive { get; set; }
+    /// <summary>
+    /// Set when this is a change of the cost rate (it revalues the stock and moves profit) rather than of the item's details.
+    /// Approving it revalues the stock then.
+    /// </summary>
+    public decimal? NewCost { get; set; }
     public string Reason { get; set; } = "";
+    /// <summary>Row version, so a change being approved can't be marked replaced at the same moment.</summary>
+    public uint Version { get; set; }
     public ChangeState State { get; set; } = ChangeState.Pending;
     public DateTimeOffset RequestedAt { get; set; }
     public long RequestedBy { get; set; }

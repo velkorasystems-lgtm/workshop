@@ -37,7 +37,14 @@ public sealed record CostSheetView(long JobId, SheetHeader Header, uint? Version
     bool SignedByStoreKeeper, bool SignedByWorkshopManager, string Note, string? EnteredBy, string? LockedBy,
     IReadOnlyList<CostSummaryLine> Summary, decimal Total, IReadOnlyList<string> Blocking, bool CanSave, bool CanLock,
     IReadOnlyList<BillChoice>? Bills = null, decimal? PaintRate = null,
-    IReadOnlyList<MaterialCharge>? Selling = null, bool Traditional = false);
+    IReadOnlyList<MaterialCharge>? Selling = null, bool Traditional = false, PaintSheet? Painting = null);
+
+/// <summary>
+/// The painted lines on the costing sheet, each with the share of a panel the painter is paid (the workshop manager's
+/// note: a quarter, a half, three quarters or the full panel), at the rate per panel. ByPanels is false when the workshop
+/// manager set one amount for the painting instead.
+/// </summary>
+public sealed record PaintSheet(uint JobVersion, decimal Rate, bool RateSet, bool ByPanels, IReadOnlyList<PaintLine> Lines);
 
 public sealed record SheetEntryInput(long? RowId, CostSheetPart Part, long? StockItemId, string? ColourCode, decimal Quantity, decimal? Amount,
     long? SupplierId, string? BillNo, PaymentTerms? Terms, string? Note);
@@ -382,7 +389,9 @@ public sealed class CostingService(WorkshopDb db, IClock clock)
             Who(d.Sheet?.EnteredBy), Who(d.Sheet?.AllocatedBy), summary, summary.Where(s => !s.IsTotal).Sum(s => s.Amount), blocking, canEdit, canLock,
             BillChoices(d.Job), paint.Rate,
             // The stores items on the sheet at their selling price. A job with no claim bills these to the customer.
-            (await Materials.LoadAsync(db, [jobId], ct)).GetValueOrDefault(jobId) ?? [], Materials.IsTraditional(d.Job));
+            (await Materials.LoadAsync(db, [jobId], ct)).GetValueOrDefault(jobId) ?? [], Materials.IsTraditional(d.Job),
+            new PaintSheet(d.Job.Version, paint.Rate, paint.RateSet,
+                sections.FirstOrDefault(s => s.Section == WorkSection.Painting)?.JobAmount is null, paint.Lines));
     }
 
     // ------------------------------------------------------------------ typing it in

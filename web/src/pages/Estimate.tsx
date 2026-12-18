@@ -9,7 +9,7 @@ import type { AssessorCode, Decision, Estimate, Group, Insurer, Job, JobDocument
 import { CODE, Chip, Field, Plate, SECTIONS, SECTION_NAME, can, fmt, fmtDate, toast, todayIso, useMe, estimateName } from "../ui";
 import { Crumbs } from "../ui";
 import { JobBar } from "../JobBar";
-import { CarDiagram, PAINT_PANELS, panelName } from "./Panels";
+import { CarDiagram, PAINT_PANELS, paintPanelFor, panelName } from "./Panels";
 
 type Draft = { visitDate: string; assessorName: string; pen: string; notes: string; decisions: Record<number, Decision>; groups: Group[] };
 
@@ -85,8 +85,8 @@ export function EstimatePage({ estimateId, onPick }: { estimateId?: number; onPi
 }
 
 /**
- * The car diagram, kept with the estimate: the service advisor marks the panels while he writes it. Paint lines chosen
- * from the panel list mark it by themselves.
+ * The car diagram, kept with the estimate: the service advisor marks the panels while he writes it. Paint lines picked
+ * from the panel list, or typed with a panel's name, mark it by themselves.
  */
 function DiagramCard({ job: j }: { job: Job }) {
   const nav = useNavigate();
@@ -280,7 +280,10 @@ function EditLineRow({ line, locked, onDone }: { line: Line; locked: Revision[];
   const save = useMutation({
     mutationFn: () => api.put(`/api/lines/${line.id}`, {
       lineNo: line.lineNo, section, description, basis: hasBasis(section) ? basis : "None", quantity: line.quantity, amount: Number(amount || 0),
-      panelId: line.panelId || null, panelWork: line.panelWork, version: line.version,
+      // A paint line keeps its panel only while its text still names that panel.
+      ...(line.section === "Paint" ? (() => { const m = paintPanelFor(description); return { panelId: m?.panel ?? null, panelWork: m?.work ?? null }; })()
+        : { panelId: null, panelWork: null }),
+      version: line.version,
     }),
     onSuccess: () => { toast("g", `Line ${line.lineNo} changed.`); onDone(true); },
     onError: (e) => setErr((e as ApiError).message),
@@ -293,8 +296,7 @@ function EditLineRow({ line, locked, onDone }: { line: Line; locked: Revision[];
     <tr className="entry">
       <td className="muted">{line.lineNo}</td>
       <td><div className="row" style={{ gap: 6 }}>
-        {line.section === "Paint" ? <span style={{ flex: 1 }}>{line.description}</span>
-          : <input className="cell-in caps" style={{ flex: 1, minWidth: 220 }} autoFocus value={description} onChange={(e) => setDescription(e.target.value)} onKeyDown={(e) => key(e, () => amountRef.current?.focus())} />}
+        <input className="cell-in caps" style={{ flex: 1, minWidth: 220 }} autoFocus={line.section !== "Paint"} value={description} onChange={(e) => setDescription(e.target.value)} onKeyDown={(e) => key(e, () => amountRef.current?.focus())} />
         {line.section !== "Paint" ? <select className="cell-in" style={{ width: 185 }} value={section} aria-label="Section"
           onChange={(e) => { const x = e.target.value as Section; setSection(x); if (x === "Parts" && basis === "None") setBasis("RC"); }}>
           {ENTRY_SECTIONS.filter(([x]) => x !== "Paint").map(([x, name]) => <option key={x} value={x}>{name}</option>)}</select> : null}
@@ -327,7 +329,9 @@ function AddLineRow({ est, lockedCols, onSaved }: { est: Estimate; lockedCols: n
   const amountRef = useRef<HTMLInputElement>(null);
   const panelText = (id: string, w: PanelWork) => id === "full" ? "FULL PAINT" : `${panelName(id)}${w === "TouchUp" ? ", touch up" : ""}`.toUpperCase();
   const choosePanel = (id: string, w: PanelWork) => { setPanel(id); setPaintWork(w); setDescription(id ? panelText(id, w) : ""); };
-  const first = () => (section === "Paint" ? panelRef.current : descRef.current)?.focus();
+  const first = () => descRef.current?.focus();
+  /** Typed text decides the panel: a panel's own name links it, anything else is a paint line without a panel. */
+  const typePaint = (v: string) => { setDescription(v); const m = paintPanelFor(v); setPanel(m?.panel ?? ""); if (m) setPaintWork(m.work); };
   const add = useMutation({
     mutationFn: () => api.post<Estimate>(`/api/estimates/${est.id}/lines`, {
       lineNo: lineNo ? Number(lineNo) : null, section, description, basis: hasBasis(section) ? basis : "None", quantity: 1, amount: Number(amount || 0),
@@ -337,7 +341,7 @@ function AddLineRow({ est, lockedCols, onSaved }: { est: Estimate; lockedCols: n
     onError: (e) => setErr((e as ApiError).message),
   });
   const submit = () => {
-    if (!description.trim()) { setErr(section === "Paint" ? "Choose the panel first." : "Type the description first."); first(); return; }
+    if (!description.trim()) { setErr(section === "Paint" ? "Type the paint work or choose a panel first." : "Type the description first."); first(); return; }
     add.mutate();
   };
   return (
@@ -346,15 +350,19 @@ function AddLineRow({ est, lockedCols, onSaved }: { est: Estimate; lockedCols: n
       <td>
         <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
           <select className="cell-in" style={{ width: 190 }} value={section} aria-label="Section"
-            onChange={(e) => { const s = e.target.value as Section; setSection(s); setBasis(s === "Parts" ? "RC" : "None"); setPanel(""); setDescription(""); }}>
+            onChange={(e) => { const s = e.target.value as Section; setSection(s); setBasis(s === "Parts" ? "RC" : "None"); setPanel(""); setDescription(""); setTimeout(() => descRef.current?.focus(), 0); }}>
             {ENTRY_SECTIONS.map(([s, name]) => <option key={s} value={s}>{name}</option>)}</select>
           {section === "Paint" ? <>
-            <select ref={panelRef} className="cell-in" style={{ flex: 1, minWidth: 170 }} value={panel} aria-label="Panel"
+            <div style={{ flex: 1, minWidth: 200 }}>
+              <DescriptionInput value={description} section={section} inputRef={descRef} onChange={typePaint}
+                onEnter={() => amountRef.current?.focus()}
+                onPick={(x) => { typePaint(x.description); if (!amount && x.lastAmount > 0) setAmount(String(x.lastAmount)); amountRef.current?.focus(); }} /></div>
+            <select ref={panelRef} className="cell-in" style={{ width: 150 }} value={panel} aria-label="Panel" title="Or pick the panel; it fills the description"
               onChange={(e) => { choosePanel(e.target.value, e.target.value === "full" ? "Paint" : paintWork); if (e.target.value) amountRef.current?.focus(); }}>
-              <option value="">Choose a panel</option><option value="full">Full paint</option>
+              <option value="">Or pick a panel</option><option value="full">Full paint</option>
               {PAINT_PANELS.map((p) => <option key={p} value={p}>{panelName(p)}</option>)}</select>
-            <div className="seg">{(["Paint", "TouchUp"] as PanelWork[]).map((w) => <button type="button" key={w} className={paintWork === w ? "on" : ""} disabled={panel === "full"}
-              onClick={() => choosePanel(panel, w)}>{w === "Paint" ? "Paint" : "Touch up"}</button>)}</div>
+            {panel ? <div className="seg">{(["Paint", "TouchUp"] as PanelWork[]).map((w) => <button type="button" key={w} className={paintWork === w ? "on" : ""} disabled={panel === "full"}
+              onClick={() => choosePanel(panel, w)}>{w === "Paint" ? "Paint" : "Touch up"}</button>)}</div> : null}
           </> : <div style={{ flex: 1, minWidth: 200 }}>
             <DescriptionInput value={description} section={section} inputRef={descRef} onChange={setDescription}
               onEnter={() => amountRef.current?.focus()}

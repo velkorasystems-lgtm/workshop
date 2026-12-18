@@ -77,7 +77,7 @@ export interface VehicleLookup {
   vehicleId: number; province: string; plateNo: string; make: string; model: string; bodyType: BodyType;
   customerId: number; customerName: string; customerPhone: string; customerAddress: string; pastJobs: JobListItem[];
 }
-export interface UserRow { id: number; username: string; displayName: string; role: Role; isActive: boolean; employeeId: number | null; added: string[]; removed: string[]; effective: string[] }
+export interface UserRow { id: number; username: string; displayName: string; role: Role; isActive: boolean; employeeId: number | null; added: string[]; removed: string[]; effective: string[]; isSupport?: boolean }
 export interface Person { id: number; name: string; role: Role }
 
 export type Stage = "NoWorkOrder" | "WithAssessor" | "Parts" | "Denting" | "Painting" | "Mechanical" | "WaitingQc" | "Ready";
@@ -191,6 +191,7 @@ export interface StockRow { id: number; version: number; name: string; category:
 export interface ItemChangeRow {
   id: number; itemId: number; item: string; name: string; category: StockCategory; unit: string; reorderLevel: number; sellingPrice: number | null; isActive: boolean;
   reason: string; requestedBy: string; requestedAt: string; wasName: string; wasCategory: StockCategory; wasUnit: string; wasReorderLevel: number; wasSellingPrice: number | null; wasActive: boolean;
+  newCost?: number | null; wasCost?: number;
 }
 export interface RequestRow {
   id: number; version: number; jobId: number; province: string; plateNo: string; section: WorkSection; code: string; itemId: number; item: string; unit: string;
@@ -232,6 +233,9 @@ export interface CostSheetView {
   bills: { id: number | null; name: string }[] | null; paintRate: number | null;
   /** Stores items on the sheet at their selling price; billed to the customer when traditional (no claim on the job). */
   selling: { itemId: number; item: string; unit: string; quantity: number; rate: number; amount: number }[] | null; traditional: boolean;
+  /** The painted lines and the share of a panel each pays the painter. byPanels is false when one amount was set instead. */
+  painting?: { jobVersion: number; rate: number; rateSet: boolean; byPanels: boolean;
+    lines: { lineId: number; lineNo: number; description: string; bill: number | null; billName: string; work: "Paint" | "TouchUp" | null; panels: number; panelsSet: boolean }[] } | null;
 }
 export interface CostRow { id: number; part: CostSheetPart; label: string; detail: string; kind: CostRowKind; stockItemId: number | null; stockItemName: string | null; unit: string | null; sortOrder: number; isActive: boolean }
 export interface PanelRate { panelType: string; name: string; paintRate: number; touchUpRate: number }
@@ -284,6 +288,8 @@ export interface PettyCashDay {
   date: string; float: number; opening: number; toppedUp: number; spent: number; closing: number; topUpNeeded: number; cashInHand: number;
   lines: { at: string; what: string; in: number; out: number; by: string }[];
   count: { expected: number; counted: number; difference: number; note: string; at: string; by: string } | null;
+  /** What can be spent from petty cash by the person asking. */
+  categories?: string[];
 }
 export type SupplierChequeState = "Written" | "Cleared" | "Cancelled";
 export interface WrittenCheque {
@@ -298,7 +304,7 @@ export interface LineSuggestion { description: string; section: Section; used: n
 
 export interface CustomerRow { id: number; name: string; phone: string; address: string; vehicles: number; jobs: number; lastVisit: string | null; owes: number }
 export interface CustomerDetail {
-  id: number; name: string; phone: string; address: string; createdAt: string;
+  id: number; name: string; phone: string; address: string; createdAt: string; version?: number;
   vehicles: { id: number; province: string; plateNo: string; make: string; model: string; bodyType: BodyType; jobs: number; lastVisit: string | null }[];
   jobs: { id: number; jobNo: string; jobType: JobType; status: JobStatus; province: string; plateNo: string; insurer: string | null; vehicleInAt: string }[];
   bills: { id: number; number: string; kind: InvoiceKind; date: string; jobNo: string; total: number; balance: number }[];

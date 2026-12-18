@@ -47,7 +47,7 @@ public sealed record DeleteJobBody(string? Reason);
 public sealed record AdvisorBody(long? AdvisorId);
 
 public sealed record UserDto(long Id, string Username, string DisplayName, Role Role, bool IsActive, long? EmployeeId,
-    IReadOnlyList<string>? Added = null, IReadOnlyList<string>? Removed = null, IReadOnlyList<string>? Effective = null);
+    IReadOnlyList<string>? Added = null, IReadOnlyList<string>? Removed = null, IReadOnlyList<string>? Effective = null, bool IsSupport = false);
 public sealed record PasswordBody(string? Password);
 public sealed record OwnPasswordBody(string? Current, string? Password);
 public sealed record ProfileDto(string Name, string Address, string Phones, string Email, string RegistrationNo, decimal DefaultCustomerPercent, decimal TargetMarginPercent,

@@ -53,7 +53,7 @@ public sealed record PettyCashLine(DateTimeOffset At, string What, decimal In, d
 
 /// <summary>Petty cash for one day: what it started with, what was spent and topped up, and how much brings it back to the float.</summary>
 public sealed record PettyCashDay(DateOnly Date, decimal Float, decimal Opening, decimal ToppedUp, decimal Spent, decimal Closing, decimal TopUpNeeded,
-    decimal CashInHand, IReadOnlyList<PettyCashLine> Lines, PettyCountView? Count = null);
+    decimal CashInHand, IReadOnlyList<PettyCashLine> Lines, PettyCountView? Count = null, IReadOnlyList<string>? Categories = null);
 public sealed record PettyCountView(decimal Expected, decimal Counted, decimal Difference, string Note, DateTimeOffset At, string By);
 public sealed record PettyCountInput(DateOnly? Date, decimal Counted, string? Note);
 /// <summary>PayCreditCard: the card bill paid from a bank account; CardId names the card.</summary>
@@ -639,7 +639,15 @@ public sealed class MoneyService(WorkshopDb db, IClock clock)
     /// </summary>
     public async Task<long> PayOutAsync(Actor actor, ExpenseInput r, CancellationToken ct = default)
     {
-        Permissions.Require(actor, Permission.ExpensesRecord);
+        // Whoever keeps the petty cash may spend from it on everyday expenses; everything else needs the expenses right.
+        if (!Permissions.Has(actor, Permission.ExpensesRecord))
+        {
+            Permissions.Require(actor, Permission.PettyCash);
+            if (r.PaidFrom != Ledger.PettyCash || r.Kind != ExpenseKind.Expense || r.CardId is not null)
+                throw new ForbiddenException("From petty cash you can record an expense only. Worker pay and payments from cash or the bank are for accounts.");
+            if (r.Category == JobFinanceService.CommissionCategory)
+                throw new ForbiddenException("Commission is paid by accounts, not from petty cash.");
+        }
         if (!Enum.IsDefined(r.Kind)) throw new BusinessRuleException("kind", "Choose what is being paid.");
         var amount = Money.Round(r.Amount);
         if (amount <= 0) throw new BusinessRuleException("amount", "Enter the amount.");
@@ -757,7 +765,11 @@ public sealed class MoneyService(WorkshopDb db, IClock clock)
     public async Task<long> CashMoveAsync(Actor actor, CashMoveInput r, CancellationToken ct = default)
     {
         if (!Enum.IsDefined(r.Kind)) throw new BusinessRuleException("kind", "Choose what kind of move this is.");
-        Permissions.Require(actor, r.Kind is CashMoveKind.OwnerIn or CashMoveKind.OwnerOut ? Permission.OwnerMoney : Permission.ExpensesRecord);
+        if (r.Kind is CashMoveKind.OwnerIn or CashMoveKind.OwnerOut) Permissions.Require(actor, Permission.OwnerMoney);
+        // Topping petty cash up, from cash in hand or a bank account, and putting back what is over the float.
+        else if (r.Kind is CashMoveKind.CashToPetty or CashMoveKind.BankToPetty or CashMoveKind.PettyToCash)
+            Permissions.RequireAny(actor, Permission.ExpensesRecord, Permission.PettyCash);
+        else Permissions.Require(actor, Permission.ExpensesRecord);
         var amount = Money.Round(r.Amount);
         if (amount <= 0) throw new BusinessRuleException("amount", "Enter the amount.");
         if (r.Date > LocalTime.Today(clock)) throw new BusinessRuleException("date", "Date can't be in the future.");
@@ -811,7 +823,7 @@ public sealed class MoneyService(WorkshopDb db, IClock clock)
     /// </summary>
     public async Task<PettyCashDay> PettyCashAsync(Actor actor, DateOnly? day, CancellationToken ct = default)
     {
-        Permissions.RequireAny(actor, Permission.ExpensesRecord, Permission.MoneyView);
+        Permissions.RequireAny(actor, Permission.ExpensesRecord, Permission.MoneyView, Permission.PettyCash);
         var date = day ?? LocalTime.Today(clock);
         var fl = (await db.Profile.AsNoTracking().FirstOrDefaultAsync(ct))?.PettyCashFloat ?? 0m;
         var opening = await db.JournalLines.Where(l => l.AccountCode == Ledger.PettyCash && db.Journal.Any(e => e.Id == l.EntryId && e.Date < date)).SumAsync(l => l.Debit - l.Credit, ct);
@@ -826,7 +838,9 @@ public sealed class MoneyService(WorkshopDb db, IClock clock)
         var count = await db.PettyCounts.AsNoTracking().FirstOrDefaultAsync(c => c.Date == date, ct);
         return new PettyCashDay(date, fl, opening, inn, outt, closing, Math.Max(0, fl - closing), cash,
             rows.Select(r => new PettyCashLine(r.CreatedAt, r.Memo, r.Debit, r.Credit, users.GetValueOrDefault(r.CreatedBy, ""))).ToList(),
-            count is null ? null : new PettyCountView(count.Expected, count.Counted, count.Difference, count.Note, count.At, users.GetValueOrDefault(count.By, "")));
+            count is null ? null : new PettyCountView(count.Expected, count.Counted, count.Difference, count.Note, count.At, users.GetValueOrDefault(count.By, "")),
+            // What can be spent from petty cash; commission is paid by accounts.
+            Categories.Where(c => c != JobFinanceService.CommissionCategory || Permissions.Has(actor, Permission.ExpensesRecord)).ToList());
     }
 
     /// <summary>
@@ -835,7 +849,7 @@ public sealed class MoneyService(WorkshopDb db, IClock clock)
     /// </summary>
     public async Task<PettyCountView> CountPettyAsync(Actor actor, PettyCountInput r, CancellationToken ct = default)
     {
-        Permissions.Require(actor, Permission.ExpensesRecord);
+        Permissions.RequireAny(actor, Permission.ExpensesRecord, Permission.PettyCash);
         var date = r.Date ?? LocalTime.Today(clock);
         if (date > LocalTime.Today(clock)) throw new BusinessRuleException("date", "Date can't be in the future.");
         var counted = Money.Round(r.Counted);

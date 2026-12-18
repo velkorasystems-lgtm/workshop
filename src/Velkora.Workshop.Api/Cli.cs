@@ -8,6 +8,8 @@ namespace Velkora.Workshop.Api;
 /// dotnet Velkora.Workshop.Api.dll tenant-add --slug greenauto --name "Green Auto Lanka" --hosts greenauto.velkora.lk
 ///     --owner-user owner --owner-name "Owner"   (the owner's password is read from the VW_OWNER_PASSWORD environment variable)
 /// dotnet Velkora.Workshop.Api.dll tenant-hosts --slug greenauto --hosts greenauto.velkora.lk,greenauto.onrender.com
+/// dotnet Velkora.Workshop.Api.dll support-login --slug greenauto   (makes or resets the Velkora support login, prints its password once;
+///     refused when the owner switched it off or deleted it, unless --reactivate is given with his agreement)
 /// </summary>
 public static class Cli
 {
@@ -33,6 +35,19 @@ public static class Cli
 
         string Arg(string name) =>
             Array.IndexOf(args, name) is var i and >= 0 && i + 1 < args.Length ? args[i + 1] : throw new ArgumentException($"Missing {name}");
+
+        if (args[0] == "support-login")
+        {
+            var (garage, user, pass) = await provisioner.SupportLoginAsync(Arg("--slug"), args.Contains("--reactivate"));
+            Console.WriteLine($"""
+                Support login for {garage}
+                  Username: {user}
+                  Password: {pass}
+                Write the password down now; it is not shown again. Running this again gives a new one and signs the old one out.
+                The garage sees this login in Settings, marked Velkora support. The owner can switch it off.
+                """);
+            return;
+        }
 
         if (args[0] == "tenant-hosts")
         {

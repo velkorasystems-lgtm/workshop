@@ -10,6 +10,8 @@ var builder = WebApplication.CreateBuilder(args);
 var tenantOptions = new TenantOptions();
 builder.Configuration.GetSection("Tenancy").Bind(tenantOptions);
 tenantOptions.Normalize();
+if (!tenantOptions.SeparateRuntimeLogin && !builder.Environment.IsDevelopment())
+    Console.WriteLine("Note: the app and the database upgrades use one PostgreSQL login. Set Tenancy:AdminServer to the owning login and Tenancy:Server to a limited one (docs/DEPLOYMENT.md).");
 if (string.IsNullOrWhiteSpace(tenantOptions.Server))
 {
     Console.Error.WriteLine($"""
@@ -76,11 +78,18 @@ builder.Services.AddRateLimiter(o =>
 });
 builder.Services.Configure<ForwardedHeadersOptions>(o =>
 {
-    // The app runs behind one reverse proxy (Cloudflare Tunnel or nginx) on the same server.
-    o.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedHost;
+    // The app runs behind one reverse proxy (Cloudflare Tunnel or nginx) on the same server or its private network. Only
+    // that proxy's forwarded client address and scheme are believed; a forwarded host is never used, so a header can't
+    // choose the garage. Proxy:TrustedNetworks replaces the default list (Render's own proxy needs "0.0.0.0/0,::/0",
+    // which is safe there because the service can only be reached through it).
+    o.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
     o.ForwardLimit = 1;
     o.KnownIPNetworks.Clear();
     o.KnownProxies.Clear();
+    var trusted = builder.Configuration["Proxy:TrustedNetworks"] is { Length: > 0 } list
+        ? list.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+        : ["127.0.0.0/8", "::1/128", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"];
+    foreach (var n in trusted) o.KnownIPNetworks.Add(System.Net.IPNetwork.Parse(n));
 });
 builder.WebHost.ConfigureKestrel(k => k.Limits.MaxRequestBodySize = 2 * 1024 * 1024);
 
@@ -89,7 +98,7 @@ var app = builder.Build();
 // Command line jobs: create a garage, or upgrade every garage database.
 try
 {
-    if (args.Length > 0 && args[0] is "tenant-add" or "tenant-list" or "tenant-hosts" or "migrate")
+    if (args.Length > 0 && args[0] is "tenant-add" or "tenant-list" or "tenant-hosts" or "support-login" or "migrate")
     {
         await Cli.RunAsync(app.Services, args);
         return 0;
@@ -99,6 +108,11 @@ try
 catch (Exception ex) when (args.Length > 0 && ex is Velkora.Workshop.Core.Rules.BusinessRuleException or ArgumentException)
 {
     // A mistake in a command, such as a garage that already exists. Show the reason, not a stack trace.
+    Console.Error.WriteLine(ex.Message);
+    return 1;
+}
+catch (TenancySetupException ex)
+{
     Console.Error.WriteLine(ex.Message);
     return 1;
 }

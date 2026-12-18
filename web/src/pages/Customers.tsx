@@ -143,7 +143,7 @@ function EditCustomer({ c, onClose }: { c: CustomerDetail; onClose: () => void }
   const [address, setAddress] = useState(c.address);
   const [err, setErr] = useState<{ field: string | null; message: string } | null>(null);
   const save = useMutation({
-    mutationFn: () => api.put(`/api/customers/${c.id}`, { name, phone, address }),
+    mutationFn: () => api.put(`/api/customers/${c.id}`, { name, phone, address, version: c.version }),
     onSuccess: () => {
       toast("g", "Customer details saved.");
       qc.invalidateQueries({ queryKey: ["customer", String(c.id)] });

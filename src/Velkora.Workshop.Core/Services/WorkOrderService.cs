@@ -264,8 +264,9 @@ public sealed class WorkOrderService(WorkshopDb db, IClock clock)
     }
 
     /// <summary>
-    /// The painting sheet: how many panels each paint line counts for the painter (halves allowed), and the rate per panel on
-    /// this job. The workshop manager or the accountant sets them; the painter's pay on each bill follows.
+    /// The painting sheet: how much of a panel each paint line pays the painter (in quarters), and the rate per panel on this
+    /// job. The workshop manager notes it; the accountant enters it on the costing sheet (or the manager on the work order).
+    /// The painter's pay on each bill follows.
     /// </summary>
     public async Task SavePaintAsync(Actor actor, long jobId, SavePaintRequest r, CancellationToken ct = default)
     {
@@ -278,8 +279,9 @@ public sealed class WorkOrderService(WorkshopDb db, IClock clock)
         if (r.Rate is { } rate && rate is < 0 or > 1_000_000m) throw new BusinessRuleException("rate", "Enter the rate per panel.");
         var lineIds = await db.EstimateLines.Where(l => db.Estimates.Any(e => e.Id == l.EstimateId && e.JobId == jobId)).Select(l => l.Id).ToListAsync(ct);
         if (r.Counts.Any(c => !lineIds.Contains(c.LineId))) throw new BusinessRuleException("counts", "A line is not on this job. Reload the page.");
-        if (r.Counts.Any(c => c.Panels is < 0 or > 10 || c.Panels * 2 != Math.Floor(c.Panels * 2)))
-            throw new BusinessRuleException("counts", "Panels are counted in halves, from 0 to 10.");
+        // A quarter, a half, three quarters or a full panel, as the workshop manager notes it; a full paint line may count several.
+        if (r.Counts.Any(c => c.Panels is < 0 or > 10 || c.Panels * 4 != Math.Floor(c.Panels * 4)))
+            throw new BusinessRuleException("counts", "Panels are counted in quarters, from 0 to 10.");
         if (r.Counts.Select(c => c.LineId).Distinct().Count() != r.Counts.Count) throw new BusinessRuleException("counts", "A line is listed twice.");
         var old = await db.PaintPanelCounts.Where(c => c.JobId == jobId).ToListAsync(ct);
         var panelWork = await db.EstimateLines.Where(l => lineIds.Contains(l.Id)).ToDictionaryAsync(l => l.Id, l => l.PanelWork, ct);

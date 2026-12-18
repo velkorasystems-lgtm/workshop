@@ -56,8 +56,44 @@ job's bill, commission for logins without money rights, selling price after bill
 bill revise). All six are fixed, with tests for the first five. The sixth (row lock and the 409 answer) was checked by
 reading the code; no automatic test runs two requests at that exact moment.
 
+## Checks of 1.7.2 (17 Dec 2026)
+
+- `dotnet test`: 133 passed, 0 failed. New: a garage set up with two logins and used through the limited one (sign in,
+  a job, the catalog shows it owns nothing, reads the control database only and can't write the list of upgrades), a
+  plain message when the limited login doesn't exist, a rate and a details change waiting together and the owner's own
+  rate settling the waiting one, the support login refused after the owner switched it off or deleted it, the support login (made, marked, switched off by the owner, reset with a new
+  password), a store keeper's rate change waiting for the owner and revaluing the stock when approved, a stale customer
+  save refused, only the main logo public, the Secure cookie outside development, a forwarded host not picking another
+  garage, eight wrong passwords at the same moment all counted, weak passwords refused, a replacement office PC copying
+  every file and a switched off PC's key refused.
+- Two database logins: the app ran as a limited login (`vw_rt`) with the owning login only for upgrades. The catalog
+  showed it owns 0 of 73 tables, can't create in the schema, and has no TRUNCATE or TRIGGER right on audit_log. The load
+  test and the browser check below ran on that setup, after the review fixes.
+- Load test (tests/load/load.mjs) on that setup: owner plus 6 role logins, 30 jobs opened at once got 30 different
+  numbers, 20 estimate lines typed by two people at once all saved, front desk and store keeper refused where they
+  should be. 24 users for 60 s: 4,852 requests, 80 a second, median 190 ms, 95% under 949 ms, 99% under 1,224 ms, no
+  server errors. The load garage now holds over 800 jobs from earlier runs, on a two core machine running the app and
+  the database together.
+- Browser check (tests/e2e/v170.mjs): 21 screens, no errors apart from the expected "signed out" answer before sign in.
+  The support login signed in and showed in Settings with its mark. Signed out, logo slots 1 and 4 load and the
+  letterheads and the dealer's logo (2, 3, 5) answer not found.
+- Database upgrade: applied at start up to the four local garages, and to an older copy of the demo garage. Stepped back
+  and forward again on a copy with 5 files marked copied by a PC: all 5 went onto that PC's list.
+- Restore drill: see BACKUP_RECOVERY.md (four garages and the control database restored, row counts equal, 24 files
+  with matching checksums; a damaged backup refused; a backup with one garage's dump missing failed the check; a night
+  with the database out of reach left no finished folder and ended with an error).
+- Independent review of the 1.7.2 changes: seven problems found (two kinds of waiting stores change sharing one slot,
+  backup carrying on after a failed step, restore check not noticing a missing garage, the owner's rate not settling a
+  waiting one, support-login switching back on a login the owner switched off, start up failing without a clear message
+  when the limited login is missing, the dark menu logo on the sign in page). All seven are fixed. The first, fourth, fifth
+  and sixth have tests; the logo was checked in the browser and the two script fixes by running the scripts as above.
+- Packages: two advisories found and fixed (SECURITY.md); after the update no vulnerable packages; `npm audit` clean.
+- GitHub Check on commit 6e3d386: web build and npm audit, API build, 133 tests passed on PostgreSQL 16, migrations
+  match the model, no vulnerable packages, and the gitleaks scan of the whole history (50 commits) found no secrets.
+- Not run: the claude-security scan.
+
 ## Not done yet
 
-- The claude-security scan has not been run on 1.7.0.
+- The claude-security scan has not been run on 1.7.2.
 
 - Tests on a phone and a tablet.

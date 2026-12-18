@@ -213,7 +213,7 @@ function Users() {
       <div className="hd"><h3>Staff logins</h3><div className="r">{list.data?.filter((u) => u.isActive).length ?? 0} active</div></div>
       <table className="t"><thead><tr><th>Name</th><th>Username</th><th>Position</th><th>Staff member</th><th /></tr></thead><tbody>
         {list.data?.map((u) => (
-          <tr key={u.id}><td><b>{u.displayName}</b></td><td className="muted">{u.username}</td><td>{ROLE[u.role]}</td>
+          <tr key={u.id}><td><b>{u.displayName}</b>{u.isSupport ? <> <Chip kind="b">Velkora support</Chip><div className="muted sm">The software supplier's login for maintenance. Switch it off when you don't want it used.</div></> : null}</td><td className="muted">{u.username}</td><td>{ROLE[u.role]}</td>
             <td>{u.role === "Technician" || u.employeeId ? <select className="cell-in" style={{ width: 150 }} aria-label="Staff member" value={u.employeeId ?? ""}
               onChange={(e) => link.mutate({ id: u.id, employeeId: e.target.value ? Number(e.target.value) : null })}>
               <option value="">Not linked</option>{staff.data?.filter((e) => e.isActive || e.id === u.employeeId).map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}</select> : <span className="muted">-</span>}</td>
@@ -249,7 +249,7 @@ const RIGHTS: [string, [string, string][]][] = [
     ["CostSheetEnter", "Type the costing sheet"], ["CostSheetLock", "Check and lock the costing sheet"], ["CostSheetRows", "Change costing sheet rows"]]],
   ["Parts and stores", [["PurchasingEdit", "Buy parts"], ["SuppliersManage", "Shops"], ["PurchaseAboveApproved", "Buy above the approved price"], ["BillsCancel", "Cancel shop bills"],
     ["StoresEdit", "Stores"], ["StoreEditsApprove", "Change stores items and approve changes"], ["PaintEdit", "Paint"]]],
-  ["Money", [["InvoicesCreate", "Make invoices"], ["ReceiptsRecord", "Take payments"], ["CreditNotes", "Credit notes"], ["SupplierPay", "Pay shops"], ["ExpensesRecord", "Expenses and petty cash"],
+  ["Money", [["InvoicesCreate", "Make invoices"], ["ReceiptsRecord", "Take payments"], ["CreditNotes", "Credit notes"], ["SupplierPay", "Pay shops"], ["ExpensesRecord", "Expenses, worker pay and petty cash"], ["PettyCash", "Petty cash: top up, spend and count"],
     ["MoneyView", "See money reports"], ["ProfitView", "See profit"], ["OwnerMoney", "Owner's money in and out"]]],
   ["Garage", [["InsurersManage", "Insurers"], ["SettingsManage", "Garage settings"], ["AuditView", "Activity log"]]],
 ];

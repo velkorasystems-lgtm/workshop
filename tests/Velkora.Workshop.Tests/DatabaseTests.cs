@@ -257,7 +257,39 @@ public class DatabaseTests(GaragesFixture f) : IClassFixture<GaragesFixture>
         for (var i = 0; i < 5; i++) Assert.False((await auth.SignInAsync("lockme", "wrong", "", "")).Ok);
         var r = await auth.SignInAsync("lockme", "Correct-pass-1", "", "");
         Assert.False(r.Ok);
-        Assert.Contains("Too many", r.Error);
+        // The resting login gets the same answer as a wrong password, so a stranger can't tell.
+        Assert.Equal((await auth.SignInAsync("nosuchuser", "wrong", "", "")).Error, r.Error);
+        var u = await db.Users.AsNoTracking().SingleAsync(x => x.Username == "lockme");
+        Assert.Equal(5, u.FailedSignIns);
+        Assert.NotNull(u.LockedUntil);
+    }
+
+    [Fact]
+    public async Task Wrong_passwords_sent_at_the_same_moment_are_all_counted()
+    {
+        await using (var setup = f.Db(f.B))
+            await new MasterService(setup, Clock).CreateUserAsync(null, new CreateUserRequest("racer", "Race Test", Role.FrontDesk, "Correct-pass-1"));
+        // Eight tries at once, each on its own connection, as eight browsers would.
+        await Task.WhenAll(Enumerable.Range(0, 8).Select(async _ =>
+        {
+            await using var db = f.Db(f.B);
+            Assert.False((await new AuthService(db, Clock).SignInAsync("racer", "wrong", "", "")).Ok);
+        }));
+        await using var check = f.Db(f.B);
+        // A try that reads the login after another one put it to rest stops there, so not every try may be counted, but
+        // none is lost: at least the five free tries are, and the login rests.
+        var u = await check.Users.AsNoTracking().SingleAsync(x => x.Username == "racer");
+        Assert.InRange(u.FailedSignIns, AuthService.FreeAttempts, 8);
+        Assert.NotNull(u.LockedUntil);
+    }
+
+    [Fact]
+    public async Task Passwords_must_be_ten_characters_and_not_a_common_one()
+    {
+        foreach (var weak in new[] { "short-1", "password123", "Password!", "1234567890", "aaaaaaaaaaaa", "qwertyuiop", "greenauto2026" })
+            Assert.Throws<BusinessRuleException>(() => AuthService.ValidatePassword(weak));
+        AuthService.ValidatePassword("Lime tree on 4th lane");
+        AuthService.ValidatePassword("Correct-pass-1");
     }
 
     [Fact]

@@ -88,6 +88,43 @@ public class PaintAndLabourTests(GaragesFixture f) : IClassFixture<GaragesFixtur
     }
 
     [Fact]
+    public async Task The_accountant_enters_the_painters_share_of_each_panel_on_the_costing_sheet()
+    {
+        await using var db = f.Db(f.A);
+        var owner = await Owner(db);
+        var (jobId, _, _, lines) = await TwoClaims(db, owner, "PL-Q");
+        await new WorkOrderService(db, Clock).SetSectionsAsync(owner, jobId, [WorkSection.Painting]);
+        var c = new CostingService(db, Clock);
+        var accounts = new Actor(owner.UserId, Role.Accounts, "Accounts");
+
+        // Every painted line is on the costing sheet: a full panel each, the touch up at a half, at the garage's 2,500.
+        var p = (await c.GetAsync(accounts, jobId)).Painting!;
+        Assert.True(p.ByPanels);
+        Assert.Equal(2500m, p.Rate);
+        decimal Of(IReadOnlyList<PaintLine> ls, string name) => ls.Single(l => l.LineId == lines[name]).Panels;
+        Assert.Equal(5, p.Lines.Count);
+        Assert.Equal((1m, 1m, 0.5m, 1m, 1m), (Of(p.Lines, "Front bumper"), Of(p.Lines, "Bonnet"), Of(p.Lines, "Fender RH"), Of(p.Lines, "Rear bumper"), Of(p.Lines, "Boot lid")));
+
+        // From the workshop manager's note: the bonnet a quarter, the touch up three quarters, the boot lid a half.
+        var w = new WorkOrderService(db, Clock);
+        PaintCountInput[] Counts(params (string Name, decimal Panels)[] set) =>
+            p.Lines.Select(l => new PaintCountInput(l.LineId, set.FirstOrDefault(x => lines[x.Name] == l.LineId) is { Name: not null } x ? x.Panels : l.Panels)).ToArray();
+        await Assert.ThrowsAsync<BusinessRuleException>(() => w.SavePaintAsync(accounts, jobId, new SavePaintRequest(p.JobVersion, null, Counts(("Bonnet", 0.3m)))));
+        await w.SavePaintAsync(accounts, jobId, new SavePaintRequest(p.JobVersion, null, Counts(("Bonnet", 0.25m), ("Fender RH", 0.75m), ("Boot lid", 0.5m))));
+
+        db.ChangeTracker.Clear();
+        var view = await c.GetAsync(accounts, jobId);
+        var after = view.Painting!.Lines;
+        Assert.Equal((1m, 0.25m, 0.75m, 1m, 0.5m), (Of(after, "Front bumper"), Of(after, "Bonnet"), Of(after, "Fender RH"), Of(after, "Rear bumper"), Of(after, "Boot lid")));
+        // Claim 1: 1 + 0.25 + 0.75 = 2 panels = 5,000. Claim 2: 1 = 2,500. Customer: 0.5 = 1,250.
+        var painting = view.Labour.Single(l => l.Section == WorkSection.Painting);
+        Assert.Equal(8750m, painting.Amount);
+        Assert.Equal([5000m, 2500m, 1250m], painting.ByBill!.Select(b => b.Amount));
+        // The work order's painting sheet shows the same.
+        Assert.Equal([5000m, 2500m, 1250m], (await w.GetAsync(owner, jobId)).Paint.Bills.Select(b => b.Amount!.Value));
+    }
+
+    [Fact]
     public async Task The_work_order_refuses_labour_amounts_and_the_costing_sheet_takes_them_per_bill_and_person()
     {
         await using var db = f.Db(f.A);

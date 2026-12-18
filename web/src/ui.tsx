@@ -228,4 +228,4 @@ export function BillTag({ name }: { name: string }) {
   return <span className={`bt ${billClass(name)}`}>{name === "Customer" ? "Customer" : name}</span>;
 }
 /** Panels with halves: 2, 2.5. */
-export const fmtPanels = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(1));
+export const fmtPanels = (n: number) => String(Math.round(n * 100) / 100);

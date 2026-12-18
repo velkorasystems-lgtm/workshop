@@ -51,7 +51,7 @@ public class GarageSettingsTests(GaragesFixture f) : IClassFixture<GaragesFixtur
         var emp2 = await new WorkOrderService(db, Clock).SaveEmployeeAsync(owner, null, new EmployeeInput("Nimal Perera", Trade.Tinker, "", true));
         await Assert.ThrowsAsync<BusinessRuleException>(() => ms.CreateUserAsync(owner, new CreateUserRequest("nimal", "Nimal Perera", Role.Technician, "Nimal-pass-12", emp2.Id)));
         // A wrong password still gets the plain answer, so the setting tells nobody whether the login exists.
-        Assert.Equal("Username or password is not correct.", (await auth.SignInAsync("kamal", "wrong", "", "")).Error);
+        Assert.Equal((await auth.SignInAsync("nobody-here", "wrong", "", "")).Error, (await auth.SignInAsync("kamal", "wrong", "", "")).Error);
 
         await Settings(db, owner, techLogins: true);
         Assert.True((await auth.SignInAsync("kamal", "Kamal-pass-12", "", "")).Ok);

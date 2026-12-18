@@ -509,13 +509,15 @@ function MoveMoney({ cash, bank, onClose, start }: { cash: number; bank: number;
  * hand or the bank back to the float. Anything over the float can be put back to cash in hand. At the end of the day
  * the cash is counted and any difference is recorded.
  */
-function PettyCashPanel({ p }: { p: PettyCashDay }) {
+export function PettyCashPanel({ p }: { p: PettyCashDay }) {
   const me = useMe();
   const qc = useQueryClient();
   const banks = useBanks();
   const [from, setFrom] = useState<"cash" | "bank">("cash");
   const [account, setAccount] = useState("");
   const [counting, setCounting] = useState(false);
+  // Any amount can be topped up; it starts at what brings petty cash back to the float.
+  const [topUp, setTopUp] = useState("");
   const [counted, setCounted] = useState("");
   const [note, setNote] = useState("");
   const [err, setErr] = useState<ApiError | null>(null);
@@ -523,7 +525,7 @@ function PettyCashPanel({ p }: { p: PettyCashDay }) {
   const move = useMutation({
     mutationFn: (x: { kind: "CashToPetty" | "PettyToCash" | "BankToPetty"; amount: number }) =>
       api.post("/api/cash-moves", { kind: x.kind, date: todayIso(), amount: x.amount, note: "", bankAccountId: x.kind === "BankToPetty" && account ? Number(account) : null }),
-    onSuccess: (_, x) => { refresh(); toast("g", x.kind === "PettyToCash" ? `${fmt(x.amount)} put back to cash in hand.` : `Petty cash topped up by ${fmt(x.amount)}.`); },
+    onSuccess: (_, x) => { refresh(); setTopUp(""); toast("g", x.kind === "PettyToCash" ? `${fmt(x.amount)} put back to cash in hand.` : `Petty cash topped up by ${fmt(x.amount)}.`); },
     onError: (e) => toast("r", (e as Error).message),
   });
   const count = useMutation({
@@ -533,24 +535,31 @@ function PettyCashPanel({ p }: { p: PettyCashDay }) {
   });
   const over = p.float > 0 ? Math.max(0, p.closing - p.float) : 0;
   const diff = counted === "" ? 0 : Math.round((Number(counted) - p.closing) * 100) / 100;
-  const canRecord = can(me, "ExpensesRecord");
-  const short = from === "cash" && p.cashInHand < p.topUpNeeded;
+  // Accounts, or whoever keeps the petty cash (the front desk). Only today's petty cash can be topped up or counted.
+  const canRecord = (can(me, "ExpensesRecord") || can(me, "PettyCash")) && p.date === todayIso();
+  const topUpAmount = topUp === "" ? p.topUpNeeded : Number(topUp);
+  const short = from === "cash" && p.cashInHand < topUpAmount;
   return (
     <div className="panel">
-      <div className="hd"><h3>Petty cash today</h3><div className="r"><b>{fmt(p.closing)}</b></div></div>
+      <div className="hd"><h3>{p.date === todayIso() ? "Petty cash today" : `Petty cash on ${fmtDate(p.date)}`}</h3><div className="r"><b>{fmt(p.closing)}</b></div></div>
       <div style={{ padding: "4px 20px 12px" }}>
         {[["Float", p.float], ["Start of the day", p.opening], ["Topped up", p.toppedUp], ["Spent", p.spent]].map(([k, v]) => (
           <div key={k as string} className="row" style={{ justifyContent: "space-between", padding: "4px 0" }}><span className="muted">{k}</span><span>{fmt(v as number)}</span></div>))}
         {p.float === 0 ? <div className="muted sm" style={{ marginTop: 6 }}>Set the petty cash float in Settings to see how much to top up each day.</div> : null}
-        {canRecord && p.topUpNeeded > 0 ? <>
+        {canRecord ? <div style={{ borderTop: "1px solid var(--line)", marginTop: 10, paddingTop: 10 }}>
+          <b>Top up</b>
           {banks.accounts.length ? <div className="seg" style={{ display: "flex", marginTop: 10 }}>
             <button style={{ flex: 1 }} className={from === "cash" ? "on" : ""} onClick={() => setFrom("cash")}>From cash in hand</button>
             <button style={{ flex: 1 }} className={from === "bank" ? "on" : ""} onClick={() => setFrom("bank")}>From the bank</button></div> : null}
           {from === "bank" ? <div style={{ marginTop: 8 }}><AccountSelect value={account} onChange={setAccount} label="Bank account" /></div> : null}
-          <button className="btn pri" style={{ width: "100%", marginTop: 10 }} disabled={move.isPending || short}
-            onClick={() => move.mutate({ kind: from === "bank" ? "BankToPetty" : "CashToPetty", amount: p.topUpNeeded })}>Top up {fmt(p.topUpNeeded)}</button>
+          <div style={{ marginTop: 8 }}><Field label={p.topUpNeeded > 0 ? `Amount (${fmt(p.topUpNeeded)} brings it back to the float)` : "Amount"}>
+            <input className="inp" inputMode="decimal" value={topUp === "" && p.topUpNeeded > 0 ? String(p.topUpNeeded) : topUp}
+              onChange={(e) => setTopUp(e.target.value.replace(/[^0-9.]/g, ""))} placeholder="0.00" /></Field></div>
+          <button className="btn pri" style={{ width: "100%", marginTop: 10 }} disabled={move.isPending || short || !(topUpAmount > 0)}
+            onClick={() => move.mutate({ kind: from === "bank" ? "BankToPetty" : "CashToPetty", amount: topUpAmount })}>
+            Top up {topUpAmount > 0 ? fmt(topUpAmount) : ""} from {from === "bank" ? "the bank" : "cash in hand"}</button>
           {short ? <div className="muted sm" style={{ marginTop: 6 }}>Cash in hand has only {fmt(p.cashInHand)}.</div> : null}
-        </> : null}
+        </div> : null}
         {canRecord && over > 0 ? (
           <button className="btn" style={{ width: "100%", marginTop: 10 }} disabled={move.isPending} onClick={() => move.mutate({ kind: "PettyToCash", amount: over })}>Put {fmt(over)} over the float back to cash in hand</button>) : null}
         {p.count ? <div className={`note ${p.count.difference === 0 ? "g" : "a"}`} style={{ marginTop: 10 }}><Check size={18} /><div>
@@ -597,6 +606,90 @@ function ChequesWrittenPanel() {
           <div style={{ textAlign: "right" }}><b>{fmt(q.amount)}</b>{can(me, "SupplierPay") ? <div className="row" style={{ gap: 6, marginTop: 4, justifyContent: "flex-end" }}>
             <button className="btn sm" disabled={act.isPending} onClick={() => { if (confirm(`Cancel cheque ${q.chequeNo}? ${q.paidTo} will be owed ${fmt(q.amount)} again.`)) act.mutate({ id: q.paymentId, to: "cancelled" }); }}>Cancel</button>
             {q.chequeDate > today ? null : <button className="btn sm pri" disabled={act.isPending} onClick={() => act.mutate({ id: q.paymentId, to: "cleared" })}>Cleared</button>}</div> : null}</div></div>))}
+    </div>
+  );
+}
+
+/**
+ * Petty cash for the person who keeps it (the front desk): today's float, topping it up from cash in hand or a bank
+ * account, spending from it, and the count at the end of the day. Any earlier day can be looked at, with every top up and
+ * every expense, who did it and when.
+ */
+export function PettyCashPage() {
+  const me = useMe();
+  const qc = useQueryClient();
+  const [day, setDay] = useState(todayIso());
+  const petty = useQuery({ queryKey: ["petty-cash", day], queryFn: () => api.get<PettyCashDay>(`/api/petty-cash?date=${day}`) });
+  const [f, setF] = useState({ category: "", description: "", paidTo: "", reference: "", amount: "" });
+  const [forJob, setForJob] = useState(false);
+  const [jobId, setJobId] = useState("");
+  const [charge, setCharge] = useState<JobCharge>("CostOnly");
+  const [billPrice, setBillPrice] = useState("");
+  const [err, setErr] = useState<ApiError | null>(null);
+  const openJobs = useQuery({ queryKey: ["jobs", "open-for-expense"], queryFn: () => api.get<Page<JobListItem>>("/api/jobs?flag=open&size=100"), enabled: forJob });
+  const p = petty.data;
+  const today = day === todayIso();
+  const mayRecord = can(me, "ExpensesRecord") || can(me, "PettyCash");
+  const spend = useMutation({
+    mutationFn: () => api.post("/api/expenses", { kind: "Expense", date: todayIso(), category: f.category, description: f.description, employeeId: null,
+      amount: Number(f.amount), ...sourcePayload("petty"), paidTo: f.paidTo, reference: f.reference,
+      ...(forJob ? { jobId: jobId ? Number(jobId) : 0, charge, billPrice: charge === "CostOnly" ? null : Number(billPrice || f.amount) } : {}) }),
+    onSuccess: () => {
+      for (const k of ["petty-cash", "expenses", "cash-flow", "invoicing", "finance"]) qc.invalidateQueries({ queryKey: [k] });
+      toast("g", `${fmt(Number(f.amount))} spent from petty cash.`);
+      setF({ ...f, description: "", paidTo: "", reference: "", amount: "" }); setBillPrice(""); setErr(null);
+    },
+    onError: (e) => setErr(e as ApiError),
+  });
+  const over = p ? Number(f.amount || 0) > p.closing : false;
+  return (
+    <div className="page">
+      <div className="ph"><div><Crumbs items={[["Home", "/"], ["Petty cash"]]} /><h1>Petty cash</h1>
+        <p>Top it up from cash in hand or the bank, record what is spent, and count it at the end of the day. Every entry shows who made it.</p></div>
+        <div className="acts"><input className="inp" type="date" aria-label="Day" value={day} max={todayIso()} onChange={(e) => setDay(e.target.value || todayIso())} /></div>
+      </div>
+      {!p ? <div className="empty">{petty.isError ? (petty.error as Error).message : "Loading..."}</div> : (
+        <div className="grid" style={{ gridTemplateColumns: "minmax(0,1fr) minmax(0,1fr)", alignItems: "start" }}>
+          <PettyCashPanel p={p} />
+          {today && mayRecord ? (
+            <div className="panel">
+              <div className="hd"><h3>Spend from petty cash</h3></div>
+              <div style={{ padding: "4px 20px 18px", display: "grid", gap: 12 }}>
+                <Field label="Category" error={err?.field === "category" ? err.message : null}>
+                  <select className="inp" value={f.category} onChange={(e) => setF({ ...f, category: e.target.value })}>
+                    <option value="">Choose</option>{(p.categories ?? []).map((c) => <option key={c}>{c}</option>)}</select></Field>
+                <Field label="What was it for" error={err?.field === "description" ? err.message : null}>
+                  <SuggestInput field="expense.description" className="inp" value={f.description} onChange={(v) => setF({ ...f, description: v })} placeholder="Staff lunch" /></Field>
+                <div className="grid" style={{ gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+                  <Field label="Paid to (optional)" error={err?.field === "paidTo" ? err.message : null}>
+                    <SuggestInput field="expense.paidTo" className="inp" value={f.paidTo} onChange={(v) => setF({ ...f, paidTo: v })} /></Field>
+                  <Field label="Bill number (optional)" error={err?.field === "reference" ? err.message : null}>
+                    <input className="inp" value={f.reference} onChange={(e) => setF({ ...f, reference: e.target.value })} /></Field>
+                </div>
+                <Field label="Amount" error={err?.field === "amount" ? err.message : over ? `Petty cash has ${fmt(p.closing)}. Top it up first.` : null}>
+                  <input className="inp" inputMode="decimal" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value.replace(/[^0-9.]/g, "") })} /></Field>
+                <Field label="Is this for a job?"><div className="seg" style={{ display: "flex" }}>
+                  <button type="button" style={{ flex: 1 }} className={!forJob ? "on" : ""} onClick={() => setForJob(false)}>No, a garage expense</button>
+                  <button type="button" style={{ flex: 1 }} className={forJob ? "on" : ""} onClick={() => setForJob(true)}>Yes, for a job</button></div></Field>
+                {forJob ? <>
+                  <Field label="Job" error={err?.field === "jobId" ? err.message : null}><select className="inp" value={jobId} onChange={(e) => setJobId(e.target.value)}>
+                    <option value="">{openJobs.isLoading ? "Loading jobs..." : "Choose the vehicle"}</option>
+                    {openJobs.data?.items.map((j) => <option key={j.id} value={j.id}>{j.province} {j.plateNo}, {j.jobNo}, {j.customer}</option>)}</select></Field>
+                  <Field label="Who pays for it" error={err?.field === "charge" ? err.message : null}><div className="radios" role="radiogroup">
+                    {([["CostOnly", "Job cost only", "Not on any bill. Counted as a cost of this job"],
+                      ["ChargeCustomer", "Charge the customer", "Added to the customer bill at the price below"],
+                      ["FreeService", "Free service", "Shown on the bill at the normal price, then taken off as a discount"]] as [JobCharge, string, string][]).map(([v, l, t]) => (
+                      <label key={v} className={`radio ${charge === v ? "on" : ""}`}><input type="radio" name="pcharge" checked={charge === v} onChange={() => setCharge(v)} /><span><b>{l}</b><em>{t}</em></span></label>))}
+                  </div></Field>
+                  {charge !== "CostOnly" ? <Field label={charge === "FreeService" ? "Normal price of the service" : "Price on the customer bill"} error={err?.field === "billPrice" ? err.message : null}>
+                    <input className="inp" inputMode="decimal" value={billPrice} placeholder={f.amount ? `${f.amount}, the cost` : "Same as the amount paid"} onChange={(e) => setBillPrice(e.target.value.replace(/[^0-9.]/g, ""))} /></Field> : null}
+                </> : null}
+                {err && !["category", "description", "paidTo", "reference", "amount", "jobId", "charge", "billPrice"].includes(err.field ?? "") ? <div className="note r">{err.message}</div> : null}
+                <button className="btn pri" disabled={spend.isPending || !f.category || !f.description.trim() || !(Number(f.amount) > 0) || over || (forJob && !jobId)}
+                  onClick={() => spend.mutate()}><HandCoins size={17} />Record {f.amount ? fmt(Number(f.amount)) : ""} from petty cash</button>
+              </div>
+            </div>) : null}
+        </div>)}
     </div>
   );
 }

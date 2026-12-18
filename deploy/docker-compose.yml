@@ -10,8 +10,10 @@ services:
       POSTGRES_USER: velkora
       POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
       POSTGRES_DB: postgres
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?set APP_DB_PASSWORD in .env}
     volumes:
       - pgdata:/var/lib/postgresql/data
+      - ./initdb:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U velkora"]
       interval: 10s
@@ -25,13 +27,37 @@ services:
       db:
         condition: service_healthy
     environment:
-      Tenancy__Server: Host=db;Username=velkora;Password=${DB_PASSWORD}
+      # velkora owns the databases and upgrades them; velkora_app is the limited login used for every request.
+      Tenancy__AdminServer: Host=db;Username=velkora;Password=${DB_PASSWORD}
+      Tenancy__Server: Host=db;Username=velkora_app;Password=${APP_DB_PASSWORD}
       ASPNETCORE_ENVIRONMENT: Production
     volumes:
       - files:/app/data/files
     ports:
       - "127.0.0.1:8080:8080"
 
+  # Nightly backup of every garage (databases and uploaded files) into the backups volume, kept 14 days.
+  # Check a backup with restore-check.sh (docs/BACKUP_RECOVERY.md). Copy the backups volume off the server as well.
+  backup:
+    image: postgres:16
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGHOST: db
+      PGUSER: velkora
+      PGPASSWORD: ${DB_PASSWORD}
+      KEEP_DAYS: ${BACKUP_KEEP_DAYS:-14}
+      BACKUP_AT: ${BACKUP_AT_UTC_HOUR:-20}
+    volumes:
+      - files:/files:ro
+      - backups:/backups
+      - ./backup.sh:/backup.sh:ro
+      - ./restore-check.sh:/restore-check.sh:ro
+    entrypoint: ["sh", "/backup.sh"]
+
 volumes:
   pgdata:
   files:
+  backups:
